@@ -1634,7 +1634,7 @@ int rvu_mbox_handler_nix_lf_alloc(struct rvu *rvu,
 	u16 pcifunc = req->hdr.pcifunc;
 	u8 cgx_id = 0, lmac_id = 0;
 	struct rvu_block *block;
-	struct rvu_pfvf *pfvf;
+	struct rvu_pfvf *pfvf, *parent_pf;
 	struct cgx *cgxd;
 	u64 cfg, ctx_cfg;
 	int blkaddr;
@@ -1645,6 +1645,7 @@ int rvu_mbox_handler_nix_lf_alloc(struct rvu *rvu,
 	if (req->way_mask)
 		req->way_mask &= 0xFFFF;
 
+	parent_pf = &rvu->pf[rvu_get_pf(rvu->pdev,pcifunc)];
 	pfvf = rvu_get_pfvf(rvu, pcifunc);
 	blkaddr = rvu_get_blkaddr(rvu, BLKTYPE_NIX, pcifunc);
 	if (!pfvf->nixlf || blkaddr < 0)
@@ -1872,6 +1873,7 @@ exit:
 	cfg = rvu_read64(rvu, blkaddr, NIX_AF_CONST2);
 	rsp->qints = ((cfg >> 12) & 0xFFF);
 	rsp->cints = ((cfg >> 24) & 0xFFF);
+	rsp->hw_rx_tstamp_en = parent_pf->hw_rx_tstamp_en;
 	rsp->cgx_links = hw->cgx_links;
 	rsp->lbk_links = hw->lbk_links;
 	rsp->sdp_links = hw->sdp_links;
