@@ -1483,6 +1483,8 @@ static void otx2_free_sq_res(struct otx2_nic *pf)
 		/* sq->sqe is not initialized for unused QoS queues */
 		if (sq->sqe) {
 			qmem_free(pf->dev, sq->sqe);
+			qmem_free(pf->dev, sq->sqe_ring);
+			qmem_free(pf->dev, sq->cpt_resp);
 			qmem_free(pf->dev, sq->tso_hdrs);
 			qmem_free(pf->dev, sq->timestamps);
 			kfree(sq->sg);
