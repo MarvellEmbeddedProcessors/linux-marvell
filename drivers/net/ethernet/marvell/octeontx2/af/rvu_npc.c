@@ -4007,6 +4007,14 @@ int rvu_npc_set_parse_mode(struct rvu *rvu, u16 pcifunc, u64 mode, u8 dir,
 			return 0;
 		if (!rvu_cgx_check_permission_and_set_pkind(rvu, pcifunc, rxpkind))
 			return -EINVAL;
+
+		rvu_get_cgx_lmac_id(rvu->pf2cgxlmac_map[pf], &cgx_id, &lmac_id);
+
+		/* MCS configuration */
+		if (rxpkind == NPC_RX_EDSA_PKIND)
+			rvu_mcs_dsa_cfg(rvu, cgx_id, lmac_id, var_len_off, true);
+		else
+			rvu_mcs_dsa_cfg(rvu, cgx_id, lmac_id, var_len_off, false);
 	}
 
 	if (dir & PKIND_TX) {
