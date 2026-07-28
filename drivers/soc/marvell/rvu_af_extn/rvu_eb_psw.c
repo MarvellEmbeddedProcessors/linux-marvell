@@ -168,6 +168,8 @@ MBOX_EBLOCK_UP_PSW_MESSAGES
 #define PCP_MBOX_ADDR_OFFSET 0x208
 #define PCP_MBOX_PCI_DEV_ID 0xA063
 
+#define PCP_MBOX_POLL_TIMEOUT_US 100000
+
 struct gid_key {
 	u16 epffunc;
 	u16 rid;
@@ -838,10 +840,10 @@ err:
 int rvu_mbox_handler_psw_flr_done(struct rvu *rvu, struct psw_flr_done_req *req,
 				  struct msg_rsp *rsp)
 {
+	int timeout = PCP_MBOX_POLL_TIMEOUT_US;
 	struct pcp_mbox_flr_done_req *pcp_req;
 	struct psw_rsrc *psw = rvu->hw->psw;
 	struct pci_dev *pcp_pdev = NULL;
-	int timeout = 2000;
 	u8 pf, epf;
 	u32 cfg_w;
 
@@ -885,10 +887,11 @@ int rvu_mbox_handler_psw_flr_done(struct rvu *rvu, struct psw_flr_done_req *req,
 #define PSW_HTON_COMPL_COOKIE 0x48544F4E
 #define OCTEP_HP_SCRATCH_READY_BIT 63
 
-static int pcp_hp_req_compl_poll(struct rvu *rvu, struct pcp_mbox_hotplug_onoff_req *pcp_req)
+static int pcp_hp_req_compl_poll(struct rvu *rvu, struct pcp_mbox_hotplug_onoff_req *pcp_req,
+				 bool ena)
 {
+	u32 timeout = PCP_MBOX_POLL_TIMEOUT_US;
 	u32 cookie = pcp_req->compl_cookie;
-	u32 timeout = 2000;
 	u64 reg;
 
 	while (pcp_req->hdr.rc == 0xffff && timeout) {
@@ -904,7 +907,10 @@ static int pcp_hp_req_compl_poll(struct rvu *rvu, struct pcp_mbox_hotplug_onoff_
 			pcp_req->epf_mask, pcp_req->hdr.rc);
 		return -EIO;
 	}
-	timeout = 300000;
+	if (ena)
+		return 0;
+
+	timeout = PCP_MBOX_POLL_TIMEOUT_US;
 	do {
 		mdelay(1);
 		reg = rvu_read64(rvu, BLKADDR_SDP, SDP_AF_EPFX_SCRATCH(0));
@@ -939,7 +945,7 @@ static int psw_epf_hotplug_off(struct rvu *rvu, struct psw_rsrc *psw, struct pci
 
 	pci_read_config_dword(pcp_pdev, PCP_MBOX_ADDR_OFFSET, &cfg_w);
 
-	return pcp_hp_req_compl_poll(rvu, pcp_req);
+	return pcp_hp_req_compl_poll(rvu, pcp_req, false);
 }
 
 static int psw_epf_hotplug_on(struct rvu *rvu, struct psw_rsrc *psw, struct pci_dev *pcp_pdev,
@@ -960,7 +966,7 @@ static int psw_epf_hotplug_on(struct rvu *rvu, struct psw_rsrc *psw, struct pci_
 
 	pci_read_config_dword(pcp_pdev, PCP_MBOX_ADDR_OFFSET, &cfg_w);
 
-	return pcp_hp_req_compl_poll(rvu, pcp_req);
+	return pcp_hp_req_compl_poll(rvu, pcp_req, true);
 }
 
 int rvu_mbox_handler_psw_epf_hotplug_onoff(struct rvu *rvu, struct psw_epf_hotplug_req *req,
@@ -999,9 +1005,9 @@ int rvu_mbox_handler_psw_epfvf_config_write(struct rvu *rvu, struct psw_epfvf_co
 					    struct msg_rsp *rsp)
 {
 	struct pcp_mbox_config_write_req *pcp_req;
+	int timeout = PCP_MBOX_POLL_TIMEOUT_US;
 	struct psw_rsrc *psw = rvu->hw->psw;
 	struct pci_dev *pcp_pdev = NULL;
-	int timeout = 2000;
 	int rc = 0;
 	u8 pf, epf;
 	u32 cfg_w;
@@ -1042,6 +1048,7 @@ int rvu_mbox_handler_psw_epfvf_config_write(struct rvu *rvu, struct psw_epfvf_co
 		rc = -EIO;
 		goto exit;
 	}
+
 	if (pcp_req->hdr.rc) {
 		dev_err(rvu->dev, "PSW EPFVF[%d] config write received an error : %d\n",
 			req->evf_id, pcp_req->hdr.rc);
@@ -1059,9 +1066,9 @@ int rvu_mbox_handler_psw_epfvf_config_read(struct rvu *rvu, struct psw_epfvf_con
 {
 	struct pcp_mbox_config_read_req *pcp_req;
 	struct pcp_mbox_config_read_rsp *pcp_rsp;
+	int timeout = PCP_MBOX_POLL_TIMEOUT_US;
 	struct psw_rsrc *psw = rvu->hw->psw;
 	struct pci_dev *pcp_pdev = NULL;
-	int timeout = 2000;
 	int rc = 0;
 	u8 pf, epf;
 	u32 cfg_w;
@@ -1102,13 +1109,13 @@ int rvu_mbox_handler_psw_epfvf_config_read(struct rvu *rvu, struct psw_epfvf_con
 		goto exit;
 	}
 
-	pcp_rsp = (struct pcp_mbox_config_read_rsp *)psw->pcp_mbox_addr;
-	if (pcp_rsp->hdr.rc) {
+	if (pcp_req->hdr.rc) {
 		dev_err(rvu->dev, "PSW EPFVF[%d] config read received an error : %d\n",
-			req->evf_id, pcp_rsp->hdr.rc);
+			req->evf_id, pcp_req->hdr.rc);
 		rc = -EIO;
 		goto exit;
 	}
+	pcp_rsp = (struct pcp_mbox_config_read_rsp *)psw->pcp_mbox_addr;
 	memcpy(rsp->cfg_data, pcp_rsp->cfg_data, req->size);
 
 exit:
@@ -2269,6 +2276,12 @@ static void rvu_psw_remove(struct rvu_block *block, void *data)
 	struct psw_rsrc *psw;
 
 	psw = rvu->hw->psw;
+
+	if (psw->pcp_mbox_page) {
+		__free_page(psw->pcp_mbox_page);
+		psw->pcp_mbox_page = NULL;
+		psw->pcp_mbox_addr = NULL;
+	}
 	psw_af_api_notif_q_fini(rvu, psw, block->addr);
 	psw_tsp_free(rvu, psw);
 	kfree(psw->fid_t.bmap);

@@ -396,6 +396,7 @@ struct pcp_mbox_config_read_rsp {
 	u8 evf;
 	u16 cfg_offset;
 	u16 size;
+	u16 rsvd;
 	u8 cfg_data[];
 };
 
@@ -406,6 +407,7 @@ struct pcp_mbox_config_write_req {
 	u8 evf;
 	u16 cfg_offset;
 	u16 size;
+	u16 rsvd;
 	u8 cfg_data[];
 };
 
