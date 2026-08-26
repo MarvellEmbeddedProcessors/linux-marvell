@@ -38,6 +38,7 @@ static struct class *otx2rfoe_class;
 void __iomem *bphy_reg_base;
 void __iomem *psm_reg_base;
 void __iomem *rfoe_reg_base;
+static resource_size_t rfoe_res_sz;
 void __iomem *bcn_reg_base;
 void __iomem *ptp_reg_base;
 void __iomem *cpri_reg_base;
@@ -332,6 +333,13 @@ static long otx2_bphy_cdev_ioctl(struct file *filp, unsigned int cmd,
 				   sizeof(struct otx2_rfoe_rx_ind_cfg))) {
 			dev_err(cdev->dev, "copy from user fault\n");
 			ret = -EFAULT;
+			goto out;
+		}
+
+		if (cfg.rfoe_num >= cdev->num_rfoe_mhab ||
+		    rfoe_res_sz < 8 || cfg.regoff > rfoe_res_sz - 8 ||
+		    cfg.regoff & 0x7) {
+			ret = -EINVAL;
 			goto out;
 		}
 
@@ -1089,7 +1097,8 @@ static int otx2_bphy_probe(struct platform_device *pdev)
 		err = -ENXIO;
 		goto out_unmap_psm_reg;
 	}
-	rfoe_reg_base = ioremap(res->start, resource_size(res));
+	rfoe_res_sz = resource_size(res);
+	rfoe_reg_base = ioremap(res->start, rfoe_res_sz);
 	if (IS_ERR(rfoe_reg_base)) {
 		dev_err(&pdev->dev, "failed to ioremap rfoe registers\n");
 		err = PTR_ERR(rfoe_reg_base);
