@@ -26,6 +26,7 @@
 #include "cn20k/reg.h"
 #include "cn20k/api.h"
 #include "cn20k/rvum.h"
+#include "rvu_eb_xcb.h"
 
 #define DRV_NAME	"rvu_af"
 #define DRV_STRING      "Marvell OcteonTX2 RVU Admin Function Driver"
@@ -1431,8 +1432,16 @@ cpt:
 		goto mcs_err;
 	}
 
+	err = rvu_xcb_init(rvu);
+	if (err) {
+		dev_err(rvu->dev, "%s: Failed to initialize xcb\n", __func__);
+		goto xcb_err;
+	}
+
 	return 0;
 
+xcb_err:
+	rvu_xcb_exit(rvu);
 mcs_err:
 	rvu_mcs_exit(rvu);
 sso_err:
@@ -4686,6 +4695,10 @@ static int __init rvu_init_module(void)
 	if (err < 0)
 		goto mcs_err;
 
+	err = xcb_eb_pci_register();
+	if (err < 0)
+		goto xcb_err;
+
 	err =  pci_register_driver(&rvu_driver);
 	if (err < 0)
 		goto rvu_err;
@@ -4695,6 +4708,8 @@ static int __init rvu_init_module(void)
 	return 0;
 rvu_err:
 	pci_unregister_driver(&mcs_driver);
+xcb_err:
+	xcb_eb_pci_unregister();
 mcs_err:
 	pci_unregister_driver(&ptp_driver);
 ptp_err:
@@ -4708,6 +4723,7 @@ static void __exit rvu_cleanup_module(void)
 	rvu_eblock_module_exit();
 
 	pci_unregister_driver(&rvu_driver);
+	xcb_eb_pci_unregister();
 	pci_unregister_driver(&mcs_driver);
 	pci_unregister_driver(&ptp_driver);
 	pci_unregister_driver(&cgx_driver);

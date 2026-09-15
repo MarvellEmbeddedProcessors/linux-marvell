@@ -78,6 +78,10 @@ void ml_eb_module_exit(void);
 void psw_eb_module_init(void);
 void psw_eb_module_exit(void);
 
+/* CN20K XCB: separate PCI device; register before RVU AF (see rvu_eb_xcb.c) */
+int xcb_eb_pci_register(void);
+void xcb_eb_pci_unregister(void);
+
 /* ML block */
 int rvu_ml_lf_teardown(struct rvu *rvu, u16 pcifunc, int lf, int slot);
 
