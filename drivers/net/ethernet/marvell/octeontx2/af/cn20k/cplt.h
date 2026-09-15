@@ -36,4 +36,10 @@ struct rvu_cplt_rpm {
 	bool			ready;
 };
 
+u8 cgx_idx_on_cplt(struct rvu *rvu, u8 cplt_cgx_base);
+bool cnf20ka_assign_nix_link(struct rvu *rvu, int blkaddr, struct rvu_hwinfo *hw,
+			     int link, u8 comp_lmacs,
+			     u16 *start, int *lmac, u8 *cplt_cgx_base,
+			     u8 *cgx_lmac_map, u64 *cfg);
+
 #endif /* CPLT_H */
