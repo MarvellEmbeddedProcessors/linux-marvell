@@ -466,7 +466,11 @@ int cplt_lmac_cnt(struct rvu *rvu, int node)
 	unsigned long lmac_bmap;
 	int set_bits, rpm;
 
-	for (rpm = 0; rpm < rvu->fwdata->num_rpm_in_chiplet; rpm++) {
+	if (node < 0 || node >= NODE_MAX)
+		return 0;
+
+	for (rpm = 0; rpm < rvu->fwdata->num_rpm_in_chiplet &&
+	     rpm < NODE_ETH_MAX; rpm++) {
 		lmac_bmap = rvu->fwdata->csr_rpmx_cmr_num_lmacs[node][rpm];
 		set_bits += hweight64(lmac_bmap);
 	}
@@ -479,12 +483,11 @@ static void __rvu_nix_set_channels(struct rvu *rvu, int blkaddr)
 	u64 nix_const1 = rvu_read64(rvu, blkaddr, NIX_AF_CONST1);
 	u64 nix_const = rvu_read64(rvu, blkaddr, NIX_AF_CONST);
 	u16 cgx_chans, lbk_chans, sdp_chans, cpt_chans;
-	u8 cgx_lmac_map, cplt_cgx_base = 1;
 	struct rvu_hwinfo *hw = rvu->hw;
-	int node, lmac = 0, size;
-	unsigned long lmac_bmap;
+	u8 cgx_lmac_map, comp_lmacs;
+	static u8 cplt_cgx_base = 1;
+	int lmac = 0, size;
 	int link, nix_link = 0;
-	bool found = 0;
 	u16 start;
 	u64 cfg;
 
@@ -512,50 +515,19 @@ static void __rvu_nix_set_channels(struct rvu *rvu, int blkaddr)
 		cfg = rvu_read64(rvu, blkaddr, NIX_AF_LINKX_CFG(nix_link));
 		cfg &= ~(NIX_AF_LINKX_BASE_MASK | NIX_AF_LINKX_RANGE_MASK);
 		cfg |=	FIELD_PREP(NIX_AF_LINKX_RANGE_MASK, ilog2(cgx_chans));
+		comp_lmacs = hw->cgx * hw->lmac_per_cgx;
+
 		if (is_cnf20ka(rvu->pdev) && rvu->fwdata &&
-		    (link >= 4 && link < hw->cplt_links + 4)) {
-			found = 0;
-			for ( ; lmac < 4 && !found; lmac++) {
-				lmac_bmap = get_active_cplt_lmac(rvu,
-								 cplt_cgx_base,
-								 NULL, &node);
-				for_each_set_bit_wrap(lmac, &lmac_bmap,
-						      rvu->hw->lmac_per_cgx,
-						      lmac) {
-					cgx_lmac_map =
-						cgxlmac_id_to_bmap(cplt_cgx_base,
-								   lmac);
-					found = 1;
-					break;
-				}
-				if (lmac >= 3) {
-					lmac = -1;
-					cplt_cgx_base++;
-				}
-			}
-			cfg |=	FIELD_PREP(GENMASK_ULL(21, 20), 2);
-			cfg |=	FIELD_PREP(GENMASK_ULL(26, 25), 2);
-			/* For cnf20k, NIX LINKS are mapped to XCB0/1 LMACs in
-			 * case of 1st chiplet, for 2nd chiplet XCB2/3 are
-			 * used.
-			 * Single chiplet case:
-			 *  XCB0_LMAC0--> XCB0_LMAC11 mapped to 4-15 NIX links.
-			 * Two chiplet case:
-			 *  XCB0_LMAC0--> XCB0_LMAC7 mapped to 4-11 NIX links.
-			 *  XCB2_LMAC0--> XCB2_LMAC7 mapped to 12-19 NIX links.
-			 */
-			if (!rvu->fwdata->csr_rpmx_cmr_num_lmacs[2][0] ||
-			    (link < cplt_lmac_cnt(rvu, 1) + 4)) {
-				cfg |=	FIELD_PREP(GENMASK_ULL(31, 30), 0);
-				cfg |=	FIELD_PREP(GENMASK_ULL(35, 32),
-						   link - 4);
-				if (link >= cplt_lmac_cnt(rvu, 1) + 4)
-					break;
-			} else {
-				cfg |=	FIELD_PREP(GENMASK_ULL(31, 30), 2);
-				cfg |=	FIELD_PREP(GENMASK_ULL(35, 32),
-						   link %
-						   (cplt_lmac_cnt(rvu, 2) + 4));
+		    (link >= comp_lmacs && link < hw->cplt_links + comp_lmacs)) {
+			if (cnf20ka_assign_nix_link(rvu, blkaddr, hw, link,
+						    comp_lmacs, &start, &lmac,
+						    &cplt_cgx_base,
+						    &cgx_lmac_map, &cfg)) {
+				/* The number of chiplet
+				 * XCB links in used are not constant
+				 */
+				nix_link = hw->cplt_links + comp_lmacs;
+				break;
 			}
 		}
 		cfg |=	FIELD_PREP(NIX_AF_LINKX_BASE_MASK, start);

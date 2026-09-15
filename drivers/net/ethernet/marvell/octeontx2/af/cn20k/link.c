@@ -9,6 +9,31 @@
 #include "api.h"
 #include "cgx.h"
 
+/*
+ * CNF20K chiplet RPM channel layout (from BPHY perspective):
+ *
+ * Single chiplet (nodes: 1 compute + 1 BPHY):
+ *
+ *  +--------+    +--------+    +--------+
+ *  | RPM0   |    | RPM1   |    | RPM2   |
+ *  | 4 LMAC |    | 4 LMAC |    | 4 LMAC |
+ *  +--+-----+    +--+-----+    +--+-----+
+ *     |              |              |
+ *     v              v              v
+ *  XCB0 LMAC 0-3  XCB0 LMAC 4-7  XCB0 LMAC 8-11
+ *  NIX links 4-7   NIX links 8-11  NIX links 12-15
+ *
+ * Two chiplet (nodes: 1 compute + 2 BPHY):
+ *
+ *  Chiplet 1 (BPHY node 1):
+ *   RPM0 => XCB0 LMAC 0-3 => NIX links 4-7
+ *   RPM1 => XCB0 LMAC 4-7 => NIX links 8-11
+ *
+ *  Chiplet 2 (BPHY node 2):
+ *   RPM0 => XCB2 LMAC 0-3 => NIX links 12-15
+ *   RPM1 => XCB2 LMAC 4-7 => NIX links 16-19
+ */
+
 /* Channel is a 12bit field.
  * 4096 channels are assigned as below across RPM, LBK, SDP and CPT interfaces.
  * This mapping considers only the devices on the compute chiplet on O20 series
