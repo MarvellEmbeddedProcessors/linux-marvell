@@ -19,7 +19,8 @@ bool is_pf_cgxcpltmapped(struct rvu *rvu, u8 pf)
 	if (!is_cnf20ka(rvu->pdev))
 		return false;
 
-	return (pf >= PF_CPLTMAP_BASE && pf < (PF_CPLTMAP_BASE + 16));
+	/* 16 chiplet LMAC PFs + 2 RFOH PFs */
+	return (pf >= PF_CPLTMAP_BASE && pf < (PF_CPLTMAP_BASE + 18));
 }
 
 bool is_pf_cpltmapped(struct rvu *rvu, u8 pf)
@@ -42,8 +43,9 @@ bool cnf20ka_assign_nix_link(struct rvu *rvu, int blkaddr, struct rvu_hwinfo *hw
 
 	if (link == comp_lmacs) {
 		*start = BIT_ULL(11);
-	} else if ((link == (cplt_lmac_cnt(rvu, 1) + comp_lmacs)) &&
+	} else if ((link == (cplt_lmac_cnt(rvu, 1) + comp_lmacs + 1)) &&
 		   rvu->fwdata->csr_rpmx_cmr_num_lmacs[2][0]) {
+		/* +1 for chiplet 1 RFOH link */
 		*start = BIT_ULL(11) | BIT_ULL(9);
 	}
 	found = false;
@@ -77,18 +79,32 @@ bool cnf20ka_assign_nix_link(struct rvu *rvu, int blkaddr, struct rvu_hwinfo *hw
 	 *  XCB2_LMAC0--> XCB2_LMAC7 mapped to 12-19 NIX links.
 	 */
 	if (!rvu->fwdata->csr_rpmx_cmr_num_lmacs[2][0] ||
-	    (link < cplt_lmac_cnt(rvu, 1) + comp_lmacs)) {
+	    (link <= cplt_lmac_cnt(rvu, 1) + comp_lmacs)) {
 		*cfg |= FIELD_PREP(GENMASK_ULL(31, 30), 0);
-		*cfg |= FIELD_PREP(GENMASK_ULL(35, 32),
-				   link - comp_lmacs);
+		/* Last link of the chiplet is RFOH, fixed to XCB LMAC 11 */
+		if (rvu->fwdata->csr_rpmx_cmr_num_lmacs[2][0] &&
+		    link == cplt_lmac_cnt(rvu, 1) + comp_lmacs) {
+			*cfg |= FIELD_PREP(GENMASK_ULL(35, 32),
+					   CPLT_RFOH1_LMAC);
+		} else {
+			*cfg |= FIELD_PREP(GENMASK_ULL(35, 32),
+					   link - comp_lmacs);
+		}
 		if (link > cplt_lmac_cnt(rvu, 1) + comp_lmacs)
 			do_break = true;
 	} else {
 		*cfg |= FIELD_PREP(GENMASK_ULL(31, 30), 2);
-		*cfg |= FIELD_PREP(GENMASK_ULL(35, 32),
-				   link %
-				   (cplt_lmac_cnt(rvu, 2) +
-				    comp_lmacs));
+		/* Chiplet 2: last link is RFOH */
+		if (link == cplt_lmac_cnt(rvu, 1) + cplt_lmac_cnt(rvu, 2) +
+		    comp_lmacs + 1) {
+			*cfg |= FIELD_PREP(GENMASK_ULL(35, 32),
+					   CPLT_RFOH1_LMAC);
+		} else {
+			*cfg |= FIELD_PREP(GENMASK_ULL(35, 32),
+					   link %
+					   (cplt_lmac_cnt(rvu, 2) +
+					    comp_lmacs + 1));
+		}
 	}
 
 	return do_break;

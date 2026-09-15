@@ -464,7 +464,7 @@ err_put:
 int cplt_lmac_cnt(struct rvu *rvu, int node)
 {
 	unsigned long lmac_bmap;
-	int set_bits, rpm;
+	int set_bits = 0, rpm;
 
 	if (node < 0 || node >= NODE_MAX)
 		return 0;
