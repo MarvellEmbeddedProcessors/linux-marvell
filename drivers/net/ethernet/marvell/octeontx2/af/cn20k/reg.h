@@ -244,4 +244,6 @@ static inline u64 pf_to_bitoff(u8 pf)
 #define CN20K_LBK_LINK_CFG_RANGE_MASK		GENMASK_ULL(19, 16)
 #define CN20K_LBK_LINK_CFG_BASE_MASK		GENMASK_ULL(7, 0)
 #define CN20K_MAX_LBK_CHANS			128
+
+#define DPI_AF_EPFX_CFG(a)			(0x200ull | (u64)(a) << 3)
 #endif /* RVU_MBOX_REG_H */
