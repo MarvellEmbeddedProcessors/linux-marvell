@@ -123,7 +123,8 @@ static int xcb_x2p_calibration(struct rvu *rvu, struct xcb *xcb,
 		if (val & BIT_ULL(x2p))
 			continue;
 		err = -EBUSY;
-		dev_err(xcb->dev, "XCB:%d didn't respond to X2P calibration\n", x2p);
+		dev_err(xcb->dev, "XCB:%d x2p=%d didn't respond to X2P calibration\n",
+			bphy_xcb_id, x2p);
 	}
 	xcb_reg_write(xcb, XCBX_X2P2X_CFG(bphy_xcb_id),
 		      xcb_reg_read(xcb, XCBX_X2P2X_CFG(bphy_xcb_id)) & ~(0x3));
@@ -132,18 +133,24 @@ static int xcb_x2p_calibration(struct rvu *rvu, struct xcb *xcb,
 }
 
 static bool rvu_xcb_get_nix_chan(struct rvu *rvu, struct xcb *xcb, u16 *base,
-				 int lmac, int bphy_xcb_id)
+				 int lmac, int bphy_xcb_id, int node_id)
 {
-	int nix_link;
+	int nix_link, comp_xcb_sel;
 	bool found = false;
 	u64 cfg;
 
 	(void)xcb;
 
+	/* NIX XCB_SEL uses compute-side numbering: BPHY0 -> 0/1, BPHY1 -> 2/3 */
+	if (node_id == 0)
+		comp_xcb_sel = bphy_xcb_id;
+	else
+		comp_xcb_sel = (node_id - 1) * 2 + bphy_xcb_id;
+
 	for (nix_link = 4; nix_link <= rvu->hw->cgx_links; nix_link++) {
 		cfg = rvu_read64(rvu, BLKADDR_NIX0,
 				 NIX_AF_LINKX_CFG(nix_link));
-		if (FIELD_GET(GENMASK_ULL(31, 30), cfg) == bphy_xcb_id &&
+		if (FIELD_GET(GENMASK_ULL(31, 30), cfg) == comp_xcb_sel &&
 		    FIELD_GET(GENMASK_ULL(35, 32), cfg) == lmac) {
 			*base = FIELD_GET(XCBX_LINK_LMAC_BASE_MASK, cfg);
 			found = true;
@@ -162,6 +169,7 @@ static int get_bphy_xcb_id(int xcb_id, int *node_id)
 		bphy_xcb_id = (xcb_id - 4) % 3;
 		*node_id = ((xcb_id - 4) / 3) + 1;
 	} else {
+		*node_id = 0;
 		return xcb_id;
 	}
 
@@ -181,20 +189,25 @@ static void rvu_cn20k_xcb_set_channel(struct rvu *rvu)
 			continue;
 
 		bphy_xcb_id = get_bphy_xcb_id(xcb->xcb_id, &node_id);
+
+		/* Secondary BPHY XCBs are owned by firmware, leave them alone */
+		if (node_id != 0 && bphy_xcb_id != 0)
+			continue;
+
 		for (lmac = 0; lmac < xcb->hw->xcb_lmac_cnt; lmac++) {
 			if (!rvu_xcb_get_nix_chan(rvu, xcb, &xcb_chan_base,
-						  lmac, bphy_xcb_id))
+						  lmac, bphy_xcb_id, node_id))
 				continue;
 
+			/* Instance is selected by the BAR, offset instance must be 0 */
 			cfg = xcb_reg_read(xcb,
-					   XCBX_X2P2X_LINK_CFGX(bphy_xcb_id,
-								lmac));
+					   XCBX_X2P2X_LINK_CFGX(0, lmac));
 			cfg &= ~(XCBX_LINK_LMAC_BASE_MASK |
 				 XCBX_LINK_LMAC_RANGE_MASK);
 			cfg |= FIELD_PREP(XCBX_LINK_LMAC_RANGE_MASK, ilog2(16));
 			cfg |= FIELD_PREP(XCBX_LINK_LMAC_BASE_MASK,
 					  xcb_chan_base);
-			xcb_reg_write(xcb, XCBX_X2P2X_LINK_CFGX(bphy_xcb_id, lmac), cfg);
+			xcb_reg_write(xcb, XCBX_X2P2X_LINK_CFGX(0, lmac), cfg);
 		}
 	}
 }
@@ -379,7 +392,6 @@ int rvu_xcb_init(struct rvu *rvu)
 		return 0;
 
 	rvu->xcb_blk_cnt = xcb_get_blkcnt();
-
 	if (!rvu->xcb_blk_cnt)
 		return 0;
 

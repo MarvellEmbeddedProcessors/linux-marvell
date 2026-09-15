@@ -10,6 +10,17 @@
 
 bool is_pf_cgxcpltmapped(struct rvu *rvu, u8 pf);
 bool is_pf_cpltmapped(struct rvu *rvu, u8 pf);
+u8 cgx_idx_on_cplt(struct rvu *rvu, u8 cplt_cgx_base);
+
+struct rvu_hwinfo;
+
+/* XCB LMAC hardwired to RFOH (NIX path) */
+#define CPLT_RFOH1_LMAC		11
+
+bool cnf20ka_assign_nix_link(struct rvu *rvu, int blkaddr, struct rvu_hwinfo *hw,
+			     int link, u8 comp_lmacs,
+			     u16 *start, int *lmac, u8 *cplt_cgx_base,
+			     u8 *cgx_lmac_map, u64 *cfg);
 
 static inline bool is_cnf20ka(struct pci_dev *pdev)
 {
@@ -35,11 +46,5 @@ struct rvu_cplt_rpm {
 	struct rvu		*rvu;
 	bool			ready;
 };
-
-u8 cgx_idx_on_cplt(struct rvu *rvu, u8 cplt_cgx_base);
-bool cnf20ka_assign_nix_link(struct rvu *rvu, int blkaddr, struct rvu_hwinfo *hw,
-			     int link, u8 comp_lmacs,
-			     u16 *start, int *lmac, u8 *cplt_cgx_base,
-			     u8 *cgx_lmac_map, u64 *cfg);
 
 #endif /* CPLT_H */
