@@ -15,6 +15,9 @@
 #include "rvu_trace.h"
 
 #define LMAC_BMAP_MASK 0xff
+/* RFOH is a virtual LMAC at bit 3 of the last RPM in each chiplet */
+#define RFOH_LMAC_BIT		3
+#define RFOH_LMAC_SCAN_CNT	(RFOH_LMAC_BIT + 1)
 
 struct cplt_drvdata {
 	int res_idx;
@@ -77,9 +80,18 @@ unsigned long get_active_cplt_lmac(struct rvu *rvu, int rpm, int *pf, int *node)
 	int eth;
 
 	*node = rpm_to_cplt(rvu, rpm);
+	if (rpm <= 0 || *node >= NODE_MAX)
+		return 0;
 	eth = (rpm - 1) % 3;
+	if (eth >= NODE_ETH_MAX)
+		return 0;
 	if (rpm == 1 && pf)
 		*pf = PF_CPLTMAP_BASE;
+
+	/* Last RPM of each chiplet also carries the RFOH LMAC */
+	if (rpm && !(rpm % 3))
+		return rvu->fwdata->csr_rpmx_cmr_num_lmacs[*node][eth] |
+		       BIT_ULL(RFOH_LMAC_BIT);
 
 	return rvu->fwdata->csr_rpmx_cmr_num_lmacs[*node][eth];
 }
@@ -130,6 +142,12 @@ int rvu_mbox_handler_cplt_rpm_port_ready(struct rvu *rvu,
 		return 0;
 
 	rvu->cplt_rpm->ready = 1;
+
+	/* RFOH bits: chiplet 0 -> bit 11, chiplet 1 -> bit 27 */
+	if (rvu->cplt_rpm->cplt_cnt_max == 2)
+		bitmap |= BIT(11) | BIT(27);
+	else
+		bitmap |= BIT(11);
 
 	/* Iterate all bits in the 32-bit bitmap */
 	for (bit = 0; bit < 32; bit++) {
@@ -371,6 +389,11 @@ unsigned long cplt_prepare_lmac_bmap(struct rvu *rvu, u8 max_lmac, int n_cplts)
 		for (rpm = 0; rpm < rvu->fwdata->num_rpm_in_chiplet; rpm++) {
 			lmac_exist = rvu->fwdata->csr_rpmx_cmr_num_lmacs
 				[node][rpm] & LMAC_BMAP_MASK;
+
+			/* Mirror get_active_cplt_lmac(): RFOH gets a PF map entry */
+			if (rpm == rvu->fwdata->num_rpm_in_chiplet - 1)
+				lmac_exist |= BIT(RFOH_LMAC_BIT);
+
 			if (lmac_exist) {
 				lmac_bmap |= (((uint64_t)lmac_exist) <<
 					      (cnt * max_lmac));
@@ -527,6 +550,11 @@ static int rvu_map_cplt_rpm_lmac_pf(struct rvu *rvu)
 		for (int rpm = 0; rpm < num_rpm_in_chiplet; rpm++) {
 			rpmx_const = rvu->fwdata->csr_rpmx_const[cplt][rpm];
 			lmac_cnt = FIELD_GET(GENMASK_ULL(31, 24), rpmx_const);
+
+			/* Scan up to the RFOH bit on the last RPM */
+			if (rpm == num_rpm_in_chiplet - 1)
+				lmac_cnt = max_t(int, lmac_cnt, RFOH_LMAC_SCAN_CNT);
+
 			for_each_set_bit(iter, &lmac_bmap, lmac_cnt) {
 				lmac = cplt_get_lmacid(rvu, cplt, iter);
 				__rvu_map_cplt_lmac_pf(rvu, pf, cplt, rpm,

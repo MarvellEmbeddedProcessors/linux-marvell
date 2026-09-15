@@ -1153,6 +1153,8 @@ int rvu_cgx_cfg_pause_frm(struct rvu *rvu, u16 pcifunc, u8 tx_pause, u8 rx_pause
 	rvu_get_cgx_lmac_id(rvu->pf2cgxlmac_map[pf], &cgx_id, &lmac_id);
 	cgxd = rvu_cgx_pdata(cgx_id, rvu);
 	mac_ops = get_mac_ops(cgxd);
+	if (!mac_ops)
+		return -ENODEV;
 
 	mac_ops->mac_get_pfc_frm_cfg(cgxd, lmac_id, &tx_pfc, &rx_pfc);
 	if (tx_pfc || rx_pfc) {
@@ -1470,6 +1472,8 @@ int rvu_cgx_prio_flow_ctrl_cfg(struct rvu *rvu, u16 pcifunc, u8 tx_pause,
 	rvu_get_cgx_lmac_id(rvu->pf2cgxlmac_map[pf], &cgx_id, &lmac_id);
 	cgxd = rvu_cgx_pdata(cgx_id, rvu);
 	mac_ops = get_mac_ops(cgxd);
+	if (!mac_ops)
+		return -ENODEV;
 
 	mac_ops->mac_get_pause_frm_status(cgxd, lmac_id, &tx_8023, &rx_8023);
 	if (tx_8023 || rx_8023) {
@@ -1526,9 +1530,18 @@ void rvu_mac_reset(struct rvu *rvu, u16 pcifunc)
 	if (!is_pf_cgxmapped(rvu, pf))
 		return;
 
+	/* Chiplet PFs have no CGX/RPM MAC to reset */
+	if (is_pf_cgxcpltmapped(rvu, pf))
+		return;
+
 	rvu_get_cgx_lmac_id(rvu->pf2cgxlmac_map[pf], &cgx, &lmac);
 	cgxd = rvu_cgx_pdata(cgx, rvu);
+	if (!cgxd)
+		return;
+
 	mac_ops = get_mac_ops(cgxd);
+	if (!mac_ops || !mac_ops->mac_reset)
+		return;
 
 	if (mac_ops->mac_reset(cgxd, lmac, !is_vf(pcifunc)))
 		dev_err(rvu->dev, "Failed to reset MAC\n");
