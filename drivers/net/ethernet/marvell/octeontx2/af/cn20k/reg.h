@@ -236,4 +236,5 @@ static inline u64 pf_to_bitoff(u8 pf)
 #define SDP_AF_OUT_DROP_STATEX(a)		(0x4093080 | (a) << 3)
 #define SDP_AF_VFRIDX_TBL(a)			(0x40a0000 | (a) << 3)
 
+#define DPI_AF_EPFX_CFG(a)			(0x200ull | (u64)(a) << 3)
 #endif /* RVU_MBOX_REG_H */

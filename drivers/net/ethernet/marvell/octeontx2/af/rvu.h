@@ -758,6 +758,7 @@ struct rvu {
 	struct ptp		*ptp;
 
 	int			mcs_blk_cnt;
+	int			xcb_blk_cnt;
 	int			cpt_pf_num;
 	bool			def_rule_cntr_en;
 
@@ -1465,6 +1466,7 @@ int rvu_mcs_flr_handler(struct rvu *rvu, u16 pcifunc);
 void rvu_mcs_ptp_cfg(struct rvu *rvu, u8 rpm_id, u8 lmac_id, bool ena);
 void rvu_mcs_exit(struct rvu *rvu);
 void rvu_mcs_dsa_cfg(struct rvu *rvu, u8 rpm_id, u8 lmac_id, int len, bool ena);
+void rvu_xcb_exit(struct rvu *rvu);
 
 /* Representor APIs */
 int rvu_rep_pf_init(struct rvu *rvu);
@@ -1484,5 +1486,6 @@ u16 rvu_get_msix_offset(struct rvu *rvu, struct rvu_pfvf *pfvf, int blkaddr,
 			int lf);
 void __rvu_flr_handler(struct rvu *rvu, u16 pcifunc);
 u16 rvu_rep_get_vlan_id(struct rvu *rvu, u16 pcifunc);
+int rvu_xcb_init(struct rvu *rvu);
 
 #endif /* RVU_H */
