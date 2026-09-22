@@ -827,7 +827,7 @@ static int cn10k_ipsec_setup_nix_rx_hw_resources(struct otx2_nic *pfvf)
 	err = cn10k_ipsec_aura_and_pool_init(pfvf, pfvf->ipsec.inb_ipsec_pool,
 					     pfvf->ipsec.bpid);
 	if (err)
-		return err;
+		goto free_auras;
 
 	/* Initialize first pass RQ and map buffers from pool_id */
 	err = cn10k_ipsec_ingress_rq_init(pfvf, pfvf->ipsec.inb_ipsec_rq,
@@ -934,7 +934,7 @@ static int cn10k_inb_cpt_init(struct net_device *netdev)
 	ret = qmem_alloc(pfvf->dev, &pfvf->ipsec.inb_sa, CN10K_IPSEC_INB_MAX_SA,
 			 pfvf->ipsec.sa_tbl_entry_sz);
 	if (ret)
-		return ret;
+		goto free_sa;
 
 	memset(pfvf->ipsec.inb_sa->base, 0,
 	       pfvf->ipsec.sa_tbl_entry_sz * CN10K_IPSEC_INB_MAX_SA);
@@ -949,7 +949,8 @@ static int cn10k_inb_cpt_init(struct net_device *netdev)
 						       GFP_KERNEL);
 	if (!pfvf->ipsec.inb_spb_count) {
 		netdev_err(netdev, "Failed to allocate inbound SPB buffer count array\n");
-		return -ENOMEM;
+		ret = -ENOMEM;
+		goto free_sa;
 	}
 
 	for (spb_cnt = 0; spb_cnt < pfvf->hw.rx_queues; spb_cnt++)
@@ -959,7 +960,7 @@ static int cn10k_inb_cpt_init(struct net_device *netdev)
 	ret = cn10k_ipsec_setup_nix_rx_hw_resources(pfvf);
 	if (ret) {
 		netdev_err(netdev, "Failed to setup NIX HW resources for IPsec\n");
-		return ret;
+		goto free_spb;
 	}
 
 	/* Work entry for refilling the NPA queue for ingress inline IPSec */
@@ -978,7 +979,7 @@ static int cn10k_inb_cpt_init(struct net_device *netdev)
 		dev_err(pfvf->dev,
 			"RVUPF%d: IRQ registration failed for NPA QINT\n",
 			rvu_get_pf(pfvf->pdev, pfvf->pcifunc));
-		return ret;
+		goto free_pools;
 	}
 
 	/* Set threshold values */
@@ -1001,22 +1002,22 @@ static int cn10k_inb_cpt_init(struct net_device *netdev)
 	ret = cn10k_inb_nix_inline_lf_cfg(pfvf);
 	if (ret) {
 		netdev_err(netdev, "Error configuring NIX for Inline IPSec\n");
-		goto out;
+		goto free_irq;
 	}
 
 	/* IPsec specific RQ settings in NIX LF */
 	ret = cn10k_inb_nix_inline_lf_rq_cfg(pfvf);
 	if (ret) {
 		netdev_err(netdev, "Error configuring NIX for Inline IPSec\n");
-		goto out;
+		goto free_irq;
 	}
 
 	/* One-time configuration to enable CPT LF for inline inbound IPSec */
 	ret = cn10k_inb_nix_inline_ipsec_cfg(pfvf);
-	if (ret && ret != -EEXIST)
+	if (ret && ret != -EEXIST) {
 		netdev_err(netdev, "CPT LF configuration error\n");
-	else
-		ret = 0;
+		goto free_irq;
+	}
 
 	/* If the driver has any offloaded inbound SA context(s), re-install the
 	 * associated SPI-to-SA match and NPC rules. This is generally executed
@@ -1030,7 +1031,19 @@ static int cn10k_inb_cpt_init(struct net_device *netdev)
 							inb_ctx_info);
 	}
 
-out:
+	return 0;
+
+free_irq:
+	free_irq(pci_irq_vector(pfvf->pdev, vec), pfvf);
+	cancel_work_sync(&pfvf->ipsec.refill_npa_inline_ipsecq);
+free_pools:
+	cn10k_ipsec_free_aura_ptrs(pfvf);
+free_spb:
+	devm_kfree(pfvf->dev, pfvf->ipsec.inb_spb_count);
+	pfvf->ipsec.inb_spb_count = NULL;
+free_sa:
+	qmem_free(pfvf->dev, pfvf->ipsec.inb_sa);
+	pfvf->ipsec.inb_sa = NULL;
 	return ret;
 }
 
@@ -1483,10 +1496,12 @@ static int cn10k_ipsec_inb_add_state(struct xfrm_state *x,
 	pf = netdev_priv(dev);
 
 	/* If XFRM policy was added before state, then the inb_ctx_info instance
-	 * would be allocated there.
+	 * would be allocated there and its SPI is still clear. A context that
+	 * already holds a different SPI is another SA with the same reqid.
 	 */
 	list_for_each_entry(inb_ctx, &pf->ipsec.inb_sw_ctx_list, list) {
-		if (inb_ctx->reqid == x->props.reqid) {
+		if (inb_ctx->reqid == x->props.reqid &&
+		    (!inb_ctx->spi || inb_ctx->spi == x->id.spi)) {
 			inb_ctx_info = inb_ctx;
 			enable_rule = true;
 			break;
@@ -1498,10 +1513,9 @@ static int cn10k_ipsec_inb_add_state(struct xfrm_state *x,
 		inb_ctx_info = devm_kzalloc(pf->dev, sizeof(*inb_ctx_info), GFP_KERNEL);
 		if (!inb_ctx_info)
 			return -ENOMEM;
-
-		/* Stash pointer in the xfrm offload handle */
-		x->xso.offload_handle = (unsigned long)inb_ctx_info;
 	}
+
+	x->xso.offload_handle = (unsigned long)inb_ctx_info;
 
 	sa_index = cn10k_inb_alloc_sa(pf, x);
 	if (sa_index >= CN10K_IPSEC_INB_MAX_SA) {
@@ -1541,9 +1555,14 @@ static int cn10k_ipsec_inb_add_state(struct xfrm_state *x,
 	if (err)
 		netdev_err(dev, "Error writing inbound SA\n");
 
-	/* Enable NPC rule if policy was already installed */
+	/* Enable NPC rule if policy was already installed. Reinstall so the
+	 * rule matches this SA's SPI; the policy was installed before it
+	 * was known.
+	 */
 	if (enable_rule) {
-		err = cn10k_inb_ena_dis_flow(pf, inb_ctx_info, false);
+		err = cn10k_inb_install_flow(pf, inb_ctx_info);
+		if (!err)
+			err = cn10k_inb_ena_dis_flow(pf, inb_ctx_info, false);
 		if (err)
 			netdev_err(dev, "Failed to enable rule\n");
 	} else {
@@ -1556,7 +1575,9 @@ static int cn10k_ipsec_inb_add_state(struct xfrm_state *x,
 
 err_out:
 	x->xso.offload_handle = 0;
-	devm_kfree(pf->dev, inb_ctx_info);
+	/* enable_rule means this context belongs to a policy already. */
+	if (!enable_rule)
+		devm_kfree(pf->dev, inb_ctx_info);
 	return err;
 }
 
@@ -1619,6 +1640,8 @@ static void cn10k_ipsec_inb_del_state(struct net_device *dev,
 
 	/* 1. Find SPI to SA entry */
 	inb_ctx_info = (struct cn10k_inb_sw_ctx_info *)x->xso.offload_handle;
+	if (!inb_ctx_info)
+		return;
 
 	if (inb_ctx_info->spi != x->id.spi) {
 		netdev_err(dev, "SPI Mismatch (ctx) 0x%x != 0x%x (xfrm)\n",
@@ -1686,6 +1709,7 @@ static int cn10k_ipsec_policy_add(struct xfrm_policy *x,
 	struct net_device *netdev = x->xdo.dev;
 	bool disable_rule = true;
 	struct otx2_nic *pf;
+	__be32 spi;
 	int ret = 0;
 
 	if (x->xdo.dir != XFRM_DEV_OFFLOAD_IN) {
@@ -1699,12 +1723,16 @@ static int cn10k_ipsec_policy_add(struct xfrm_policy *x,
 	}
 
 	pf = netdev_priv(netdev);
+	spi = x->xfrm_vec[0].id.spi;
 
 	/* If XFRM state was added before policy, then the inb_ctx_info instance
-	 * would be allocated there.
+	 * would be allocated there. A template without an SPI matches the SA
+	 * that does not yet have a flow; an explicit SPI must match.
 	 */
 	list_for_each_entry(inb_ctx, &pf->ipsec.inb_sw_ctx_list, list) {
-		if (inb_ctx->reqid == x->xfrm_vec[0].reqid) {
+		if (inb_ctx->reqid != x->xfrm_vec[0].reqid)
+			continue;
+		if (spi ? inb_ctx->spi == spi : !inb_ctx->npc_mcam_entry) {
 			inb_ctx_info = inb_ctx;
 			disable_rule = false;
 			break;
@@ -1718,6 +1746,7 @@ static int cn10k_ipsec_policy_add(struct xfrm_policy *x,
 			return -ENOMEM;
 
 		inb_ctx_info->reqid = x->xfrm_vec[0].reqid;
+		inb_ctx_info->spi = spi;
 	}
 
 	ret = cn10k_inb_alloc_mcam_entry(pf, inb_ctx_info);
@@ -1803,13 +1832,19 @@ static void cn10k_ipsec_sa_wq_handler(struct work_struct *work)
 				   "Failed to free UCAST_IPSEC entry %d\n",
 				   inb_ctx_info->npc_mcam_entry);
 
-		/* Remove SPI_TO_SA exact match entry */
-		err = cn10k_inb_delete_spi_to_sa_match_entry(pf, inb_ctx_info);
-		if (err)
-			netdev_err(pf->netdev,
-				   "Failed to delete spi_to_sa_match_entry\n");
+		/* If interface is down, then we have already cleared complete SPI_TO_SA
+		 * table as part of NIX_LF_FREE as part of otx2_stop.
+		 */
+		if (pf->ipsec.hw_res_initialized) {
+			/* Remove SPI_TO_SA exact match entry */
+			err = cn10k_inb_delete_spi_to_sa_match_entry(pf, inb_ctx_info);
+			if (err)
+				netdev_err(pf->netdev,
+					   "Failed to delete spi_to_sa_match_entry\n");
+		}
 
 		inb_ctx_info->delete_npc_and_match_entry = false;
+		inb_ctx_info->npc_mcam_entry = 0;
 
 		/* Finally clear the entry from the SA Table and free inb_ctx_info */
 		clear_bit(inb_ctx_info->sa_index, pf->ipsec.inb_sa_table);
@@ -1881,26 +1916,6 @@ free_mem:
 	return err;
 }
 
-int cn10k_ipsec_send_queues_init(struct otx2_nic *pfvf)
-{
-	if (otx2_rep_dev(pfvf->pdev))
-		return 0;
-
-	if (pfvf->netdev->features & NETIF_F_HW_ESP)
-		return cn10k_ipsec_init_send_queues(pfvf);
-
-	return 0;
-}
-
-void cn10k_ipsec_send_queues_cleanup(struct otx2_nic *pfvf)
-{
-	if (otx2_rep_dev(pfvf->pdev))
-		return;
-
-	if (pfvf->netdev->features & NETIF_F_HW_ESP)
-		cn10k_ipsec_cleanup_send_queues(pfvf);
-}
-
 void cn10k_ipsec_free_aura_ptrs(struct otx2_nic *pfvf)
 {
 	struct otx2_pool *pool;
@@ -1949,30 +1964,52 @@ static int cn10k_ipsec_free_cpt_bpid(struct otx2_nic *pfvf)
 	return 0;
 }
 
-static void cn10k_ipsec_free_hw_resources(struct otx2_nic *pfvf)
+int cn10k_ipsec_free_hw_resources(struct otx2_nic *pfvf)
 {
 	int vec;
 
 	if (!cn10k_cpt_device_set_inuse(pfvf)) {
 		netdev_err(pfvf->netdev, "CPT LF device unavailable\n");
-		return;
+		return -EBUSY;
 	}
+
+	if (!pfvf->ipsec.hw_res_initialized)
+		return -ENODEV;
+
+	/* Cleanup IPsec SQs and CPT */
+	cn10k_ipsec_cleanup_send_queues(pfvf);
 
 	cn10k_outb_cpt_clean(pfvf);
 
 	/* Free the per spb pool buffer counters */
 	devm_kfree(pfvf->dev, pfvf->ipsec.inb_spb_count);
+	pfvf->ipsec.inb_spb_count = NULL;
 
 	/* Free the inbound SA table */
 	qmem_free(pfvf->dev, pfvf->ipsec.inb_sa);
+	pfvf->ipsec.inb_sa = NULL;
 
 	cn10k_ipsec_free_aura_ptrs(pfvf);
 
+	if (!list_empty(&pfvf->ipsec.inb_sw_ctx_list))
+		cn10k_ipsec_inb_disable_flows(pfvf);
+
 	vec = pci_irq_vector(pfvf->pdev, pfvf->hw.npa_msixoff);
-	free_irq(vec, pfvf);
+	if (irq_has_action(vec)) {
+		free_irq(vec, pfvf);
+		cancel_work_sync(&pfvf->ipsec.refill_npa_inline_ipsecq);
+	}
 
 	if (pfvf->ipsec.bpid && pfvf->ipsec.spb_bpid)
 		cn10k_ipsec_free_cpt_bpid(pfvf);
+
+	pfvf->ipsec.hw_res_initialized = false;
+
+	/* Set ipsec offload disabled for this device */
+	pfvf->flags &= ~OTX2_FLAG_IPSEC_OFFLOAD_ENABLED;
+
+	cn10k_cpt_device_set_unavailable(pfvf);
+	return 0;
 }
 
 static int cn10k_ipsec_configure_cpt_bpid(struct otx2_nic *pfvf)
@@ -2077,63 +2114,75 @@ static int cn10k_ipsec_configure_cpt_bpid(struct otx2_nic *pfvf)
 	return 0;
 }
 
+/* Initialize CPT hardware resources for outbound and inbound IPsec offload.
+ * Note: This is called only when interface is up.
+ */
+int cn10k_ipsec_init_hw_resources(struct otx2_nic *pfvf)
+{
+	int err = 0;
+
+	err = cn10k_ipsec_init_send_queues(pfvf);
+	if (err)
+		return err;
+
+	err = cn10k_outb_cpt_init(pfvf->netdev);
+	if (err)
+		goto err_sq;
+
+	/* Configure NIX <-> CPT backpressure */
+	err = cn10k_ipsec_configure_cpt_bpid(pfvf);
+	if (err)
+		goto err_bpid;
+
+	err = cn10k_inb_cpt_init(pfvf->netdev);
+	if (err)
+		goto err_bpid;
+
+	pfvf->ipsec.hw_res_initialized = true;
+	/* Set ipsec offload enabled for this device */
+	pfvf->flags |= OTX2_FLAG_IPSEC_OFFLOAD_ENABLED;
+	cn10k_cpt_device_set_available(pfvf);
+	return 0;
+
+err_bpid:
+	if (pfvf->ipsec.bpid && pfvf->ipsec.spb_bpid)
+		cn10k_ipsec_free_cpt_bpid(pfvf);
+	cn10k_outb_cpt_clean(pfvf);
+err_sq:
+	cn10k_ipsec_cleanup_send_queues(pfvf);
+	return err;
+}
+
 int cn10k_ipsec_ethtool_init(struct net_device *netdev, bool enable)
 {
 	struct otx2_nic *pf = netdev_priv(netdev);
 	int err = 0;
 
+	if (otx2_rep_dev(pf->pdev))
+		return -EOPNOTSUPP;
+
 	/* IPsec offload supported on cn10k */
 	if (!is_dev_support_ipsec_offload(pf->pdev))
 		return -EOPNOTSUPP;
 
-	/* Initialize CPT for outbound and inbound IPsec offload */
+	/* Initialize CPT for outbound and inbound IPsec offload.
+	 * CPT state and OTX2_FLAG_IPSEC_OFFLOAD_ENABLED flags are
+	 * maintained in hardware resource init/free functions.
+	 */
 	if (enable) {
-		if (netif_running(netdev)) {
-			err = cn10k_ipsec_init_send_queues(pf);
-			if (err)
-				return err;
-		}
-
-		err = cn10k_outb_cpt_init(netdev);
-		if (err)
-			return err;
-
-		/* Configure NIX <-> CPT backpressure */
-		err = cn10k_ipsec_configure_cpt_bpid(pf);
-		if (err)
-			goto out;
-
-		err = cn10k_inb_cpt_init(netdev);
-		if (err) {
-			/* Set CPT device available here since it's
-			 * needed in cn10k_ipsec_free_hw_resources()
-			 */
-			cn10k_cpt_device_set_available(pf);
-			goto out;
-		}
-
-		/* Set ipsec offload enabled for this device */
-		pf->flags |= OTX2_FLAG_IPSEC_OFFLOAD_ENABLED;
-		cn10k_cpt_device_set_available(pf);
+		if (netif_running(netdev) && !pf->ipsec.hw_res_initialized)
+			err = cn10k_ipsec_init_hw_resources(pf);
 		return err;
 	}
 
 	/* Don't cleanup CPT if any inbound or outbound SA is installed */
-	if (!list_empty(&pf->ipsec.inb_sw_ctx_list) && !pf->ipsec.outb_sa_count) {
+	if (!list_empty(&pf->ipsec.inb_sw_ctx_list) || pf->ipsec.outb_sa_count) {
 		netdev_err(pf->netdev, "SA installed on this device\n");
 		return -EBUSY;
 	}
 
-out:
-	/* Cleanup IPsec SQs and CPT */
-	if (netif_running(netdev))
-		cn10k_ipsec_cleanup_send_queues(pf);
-
-	/* Disable the IPsec offload flag for this device */
-	pf->flags &= ~OTX2_FLAG_IPSEC_OFFLOAD_ENABLED;
-
-	cn10k_ipsec_free_hw_resources(pf);
-	cn10k_cpt_device_set_unavailable(pf);
+	if (pf->ipsec.hw_res_initialized)
+		err = cn10k_ipsec_free_hw_resources(pf);
 	return err;
 }
 EXPORT_SYMBOL(cn10k_ipsec_ethtool_init);
@@ -2177,16 +2226,13 @@ void cn10k_ipsec_clean(struct otx2_nic *pf)
 	if (!is_dev_support_ipsec_offload(pf->pdev))
 		return;
 
-	if (!(pf->flags & OTX2_FLAG_IPSEC_OFFLOAD_ENABLED))
-		return;
-
 	if (pf->ipsec.sa_workq) {
 		destroy_workqueue(pf->ipsec.sa_workq);
 		pf->ipsec.sa_workq = NULL;
 	}
 
-	/* Set ipsec offload disabled for this device */
-	pf->flags &= ~OTX2_FLAG_IPSEC_OFFLOAD_ENABLED;
+	if (!(pf->flags & OTX2_FLAG_IPSEC_OFFLOAD_ENABLED))
+		return;
 
 	cn10k_ipsec_free_hw_resources(pf);
 }

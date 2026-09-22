@@ -126,6 +126,8 @@ struct cn10k_ipsec {
 	struct list_head inb_sw_ctx_list;
 	DECLARE_BITMAP(inb_sa_table, CN10K_IPSEC_INB_MAX_SA);
 	struct work_struct refill_npa_inline_ipsecq;
+
+	bool hw_res_initialized;
 };
 
 /* CN10K IPSEC Security Association (SA) */
@@ -347,13 +349,13 @@ bool otx2_sqe_add_sg_ipsec(struct otx2_nic *pfvf, struct otx2_snd_queue *sq,
 bool cn10k_ipsec_transmit(struct otx2_nic *pf, struct netdev_queue *txq,
 			  struct otx2_snd_queue *sq, struct sk_buff *skb,
 			  int num_segs, int size);
-void cn10k_ipsec_send_queues_cleanup(struct otx2_nic *pfvf);
-int cn10k_ipsec_send_queues_init(struct otx2_nic *pfvf);
 void cn10k_ipsec_free_aura_ptrs(struct otx2_nic *pfvf);
 struct nix_wqe_rx_s *cn10k_ipsec_process_cpt_metapkt(struct otx2_nic *pfvf,
 						     struct sk_buff *skb,
 						     dma_addr_t seg_addr);
 void cn10k_ipsec_inb_disable_flows(struct otx2_nic *pfvf);
+int cn10k_ipsec_init_hw_resources(struct otx2_nic *pf);
+int cn10k_ipsec_free_hw_resources(struct otx2_nic *pf);
 #else
 static inline __maybe_unused int cn10k_ipsec_init(struct net_device *netdev)
 {
@@ -385,17 +387,6 @@ cn10k_ipsec_transmit(struct otx2_nic *pf, struct netdev_queue *txq,
 	return true;
 }
 
-static inline __maybe_unused void
-cn10k_ipsec_send_queues_cleanup(struct otx2_nic *pfvf)
-{
-}
-
-static inline __maybe_unused int
-cn10k_ipsec_send_queues_init(struct otx2_nic *pfvf)
-{
-	return 0;
-}
-
 static inline __maybe_unused
 void cn10k_ipsec_free_aura_ptrs(struct otx2_nic *pfvf)
 {
@@ -412,6 +403,18 @@ struct nix_wqe_rx_s *cn10k_ipsec_process_cpt_metapkt(struct otx2_nic *pfvf,
 static inline __maybe_unused
 void cn10k_ipsec_inb_disable_flows(struct otx2_nic *pfvf)
 {
+}
+
+static inline __maybe_unused
+int cn10k_ipsec_init_hw_resources(struct otx2_nic *pf)
+{
+	return 0;
+}
+
+static inline __maybe_unused
+int cn10k_ipsec_free_hw_resources(struct otx2_nic *pf)
+{
+	return 0;
 }
 
 #endif

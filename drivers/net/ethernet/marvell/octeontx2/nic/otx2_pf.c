@@ -1631,8 +1631,6 @@ static void otx2_free_sq_res(struct otx2_nic *pf)
 	/* Free SQB pointers */
 	otx2_sq_free_sqbs(pf);
 
-	cn10k_ipsec_send_queues_cleanup(pf);
-
 	for (qidx = 0; qidx < otx2_get_total_tx_queues(pf); qidx++) {
 		sq = &qset->sq[qidx];
 		/* sq->sqe is not initialized for unused QoS queues */
@@ -1767,13 +1765,6 @@ int otx2_init_hw_resources(struct otx2_nic *pf)
 		goto err_free_txsch;
 	}
 
-	err = cn10k_ipsec_send_queues_init(pf);
-	if (err) {
-		dev_err(pf->dev, "Failed to config IPsec queues\n");
-		mutex_unlock(&mbox->lock);
-		goto err_free_nix_queues;
-	}
-
 	for (lvl = 0; lvl < NIX_TXSCH_LVL_CNT; lvl++) {
 		int idx;
 
@@ -1782,7 +1773,7 @@ int otx2_init_hw_resources(struct otx2_nic *pf)
 			if (err) {
 				dev_err(pf->dev, "Failed to config TXSCH\n");
 				mutex_unlock(&mbox->lock);
-				goto err_free_ipsec_queues;
+				goto err_free_nix_queues;
 			}
 		}
 	}
@@ -1793,7 +1784,7 @@ int otx2_init_hw_resources(struct otx2_nic *pf)
 		if (err) {
 			dev_err(pf->dev, "Failed to config PFC TXSCH\n");
 			mutex_unlock(&mbox->lock);
-			goto err_free_ipsec_queues;
+			goto err_free_nix_queues;
 		}
 	}
 #endif
@@ -1801,8 +1792,6 @@ int otx2_init_hw_resources(struct otx2_nic *pf)
 	mutex_unlock(&mbox->lock);
 	return err;
 
-err_free_ipsec_queues:
-	cn10k_ipsec_send_queues_cleanup(pf);
 err_free_nix_queues:
 	otx2_ctx_disable(mbox, NIX_AQ_CTYPE_SQ, false);
 	otx2_ctx_disable(mbox, NIX_AQ_CTYPE_CQ, false);
@@ -1906,13 +1895,6 @@ void otx2_free_hw_resources(struct otx2_nic *pf)
 	otx2_free_sq_res(pf);
 
 	otx2_free_aura_ptr(pf, AURA_NIX_RQ);
-
-	/* Free the IPsec aura buffers and flows (if SAs are installed) */
-	if (pf->flags & OTX2_FLAG_IPSEC_OFFLOAD_ENABLED) {
-		cn10k_ipsec_free_aura_ptrs(pf);
-		if (!list_empty(&pf->ipsec.inb_sw_ctx_list))
-			cn10k_ipsec_inb_disable_flows(pf);
-	}
 
 	otx2_free_cq_res(pf);
 
@@ -2256,6 +2238,17 @@ int otx2_open(struct net_device *netdev)
 	if (pf->flags & OTX2_FLAG_DMACFLTR_SUPPORT)
 		otx2_dmacflt_reinstall_flows(pf);
 
+	/* Initialize IPsec hardware resources.
+	 * If any inbound SA's were installed, then we need to re-install them.
+	 * and is being taken care in the IPsec inbound initialization path.
+	 * TODO: Outbound SAs?
+	 */
+	if ((netdev->features & NETIF_F_HW_ESP) && !pf->ipsec.hw_res_initialized) {
+		err = cn10k_ipsec_init_hw_resources(pf);
+		if (err)
+			goto err_tx_stop_queues;
+	}
+
 	otx2_tc_apply_ingress_police_rules(pf);
 
 	err = otx2_rxtx_enable(pf, true);
@@ -2271,15 +2264,13 @@ int otx2_open(struct net_device *netdev)
 
 	otx2_do_set_rx_mode(pf);
 
-	/* Re-initialize IPsec flows if any previously installed */
-	if (!list_empty(&pf->ipsec.inb_sw_ctx_list))
-		cn10k_ipsec_ethtool_init(netdev, true);
-
 	return 0;
 
 err_disable_rxtx:
 	otx2_rxtx_enable(pf, false);
 err_tx_stop_queues:
+	if (pf->ipsec.hw_res_initialized)
+		cn10k_ipsec_free_hw_resources(pf);
 	netif_tx_stop_all_queues(netdev);
 	netif_carrier_off(netdev);
 	pf->flags |= OTX2_FLAG_INTF_DOWN;
@@ -2390,6 +2381,9 @@ int otx2_stop(struct net_device *netdev)
 	for (wrk = 0; wrk < pf->qset.cq_cnt; wrk++)
 		cancel_delayed_work_sync(&pf->refill_wrk[wrk].pool_refill_work);
 	devm_kfree(pf->dev, pf->refill_wrk);
+
+	if (pf->ipsec.hw_res_initialized)
+		cn10k_ipsec_free_hw_resources(pf);
 
 	otx2_free_hw_resources(pf);
 	otx2_free_cints(pf, pf->hw.cint_cnt);
