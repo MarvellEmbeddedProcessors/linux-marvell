@@ -154,6 +154,14 @@ static int cpt_ecdsa_sign(struct akcipher_request *req)
 	if (unlikely(!ctx->ecdsa.key_set))
 		return -EINVAL;
 
+	/*
+	 * hash[] holds the whole digest, and the RFC 6979 nonce derivation
+	 * selects its DRBG hash from the digest length, so the length must
+	 * not be clamped to the curve size here. Bound it instead.
+	 */
+	if (unlikely(req->src_len > ECC_MAX_BYTES))
+		return -EINVAL;
+
 	if (unlikely(req->dst_len < ctx->max_dst_len)) {
 		dev_err(dev, "ECDSA: req->dst_len is less than required length: %d",
 			ctx->max_dst_len);
