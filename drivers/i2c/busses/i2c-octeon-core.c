@@ -424,6 +424,8 @@ static void octeon_i2c_stop(struct octeon_i2c *i2c)
  * @data: Pointer to the location to store the data
  * @rlength: Length of the data
  * @recv_len: flag for length byte
+ * @ten_bit: true if using 10-bit addressing
+ * @ten_bit_addr_pending: true if the 10-bit address has not yet been sent
  *
  * The address is sent over the bus, then the data is read.
  *
@@ -536,6 +538,7 @@ static int octeon_i2c_read(struct octeon_i2c *i2c, int target,
  * @target: Target address
  * @data: Pointer to the data to be sent
  * @length: Length of the data
+ * @ten_bit: true if using 10-bit addressing
  *
  * The address is sent over the bus, then the data.
  *
