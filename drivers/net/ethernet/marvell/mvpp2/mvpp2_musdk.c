@@ -153,11 +153,15 @@ int mvpp2_musdk_port_disable(struct mvpp2_port *port, mvpp2_musdk_port_cb_t cb)
 
 /**
  * mvpp2_musdk_uio_init - Register a UIO device for MUSDK userspace access.
+ * @pdev: The platform device for mvpp2
+ * @priv: The mvpp2 private data structure
  *
  * Eliminates the need for the off-tree mv_pp_uio module and any additional
  * DTS node by reusing the memory resources already declared for the mvpp2
  * platform device. The UIO device keeps the legacy DT node name, such as
  * "cp0-pp-uio@0", so existing userspace discovery still works.
+ *
+ * Return: 0 on success, or a negative error code on failure.
  */
 int mvpp2_musdk_uio_init(struct platform_device *pdev, struct mvpp2 *priv)
 {
@@ -254,6 +258,7 @@ int mvpp2_musdk_uio_init(struct platform_device *pdev, struct mvpp2 *priv)
 
 /**
  * mvpp2_musdk_uio_exit - Unregister the MUSDK UIO device.
+ * @priv: The mvpp2 private data structure
  */
 void mvpp2_musdk_uio_exit(struct mvpp2 *priv)
 {
