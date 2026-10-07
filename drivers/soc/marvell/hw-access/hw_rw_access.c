@@ -187,9 +187,9 @@ static const struct hw_csr_lookup_tbl lkp_tbl_cn10k[] = {
  * new base; the per-PF/VF BAR2 windows are discovered at runtime by
  * build_cn20k_csr_tbl().
  *
- * The non-RVU rows below are inherited from CN10K: the RSL/NCB blocks (RST,
- * MCS, RPM, IOBN, NCB, DSS, TAD, OCLA, DTX) sit at architecturally fixed
- * 0x87E0_xxxx_xxxx addresses that are stable across generations.
+ * The non-RVU rows use CN20K-specific addresses. DPI has no standalone
+ * aperture on CN20K: its DPI(x)_AF_* registers live in the RVU AF BAR0
+ * (block offset 0x180000000), already covered by the first row.
  */
 static const struct hw_csr_lookup_tbl lkp_tbl_cn20k[] = {
 	/* RVU AF BAR0 : map the low 8 GB of the 16 GB block_addr<<28 window */
@@ -202,30 +202,39 @@ static const struct hw_csr_lookup_tbl lkp_tbl_cn20k[] = {
 	 * table and mailbox alias.
 	 */
 	{ 0x600800000000, 0x4000000, 32, 26, 1, 0, 0x3FFFFFF },
-	/* DPI(0)_PF_BAR0 : inherited CN10K standalone DPI aperture */
-	{ 0x86E000000000, 0x100000000, 1, 36, 1, 0, 0xFFFFFFFF },
-	/* DPI(0)_VF(0..31)_BAR0 */
-	{ 0x86E200000000, 0x100000, 1, 36, 32, 20, 0xFFFFF },
-	/* RST_PF_BAR0 : RSL bus, fixed address */
-	{ 0x87E006000000, 0x10000, 1, 0, 1, 0, 0xFFFF },
-	/* TAD_CMN_PF_BAR0 */
-	{ 0x87E053000000, 0x10000, 1, 0, 1, 0, 0xFFFF },
-	/* MCS(0..7)_PF_BAR0 */
-	{ 0x87E080000000, 0x800000, 8, 24, 1, 0, 0x7FFFFF },
-	/* RPM(0..2)_PF_BAR0 */
-	{ 0x87E0E0000000, 0x800000, 3, 24, 1, 0, 0x7FFFFF },
-	/* IOBN(0..2)_PF_BAR0 */
-	{ 0x87E120000000, 0x100000, 3, 24, 1, 0, 0xFFFFF },
-	/* NCB(0..4)_PF_BAR0 */
-	{ 0x87E140000000, 0x100000, 5, 24, 1, 0, 0xFFFFF },
-	/* DSS(0..5)_PF_BAR0 */
-	{ 0x87E1C0000000, 0x400000, 6, 24, 1, 0, 0x3FFFFF },
-	/* TAD(0..47)_PF_BAR0 */
-	{ 0x87E280000000, 0x800000, 48, 24, 1, 0, 0x7FFFFF },
-	/* DTX RSL window */
-	{ 0x87E0FE000000, 0x1000000, 1, 0, 1, 0, 0xFFFFFF },
-	/* OCLA(0..23,64)_PF_BAR0 */
-	{ 0x87E380000000, 0x800000, 65, 24, 1, 0, 0x7FFFFF },
+	/* RST(0..1)_PF_BAR0 : 64 KB each, 4 GB stride */
+	{ 0xC00600000000, 0x10000, 2, 32, 1, 0, 0xFFFF },
+	/* TAD_CMN_PF_BAR0 : regs end at 0x80 */
+	{ 0xC11000000000, 0x10000, 1, 0, 1, 0, 0xFFFF },
+	/* MCS(0..7)_PF_BAR0 : 1 MB each, 4 GB stride */
+	{ 0xC0F000000000, 0x100000, 8, 32, 1, 0, 0xFFFFF },
+	/* RPM(0..2)_PF_BAR0 : 8 MB each, 4 GB stride */
+	{ 0xC0E000000000, 0x800000, 3, 32, 1, 0, 0x7FFFFF },
+	/* IOBN(0..5)_PF_BAR0 : 4 GB stride, regs end below 1 MB */
+	{ 0xC12000000000, 0x100000, 6, 32, 1, 0, 0xFFFFF },
+	/* NCB(0..10)_PF_BAR0 : 4 GB stride, regs end below 1 MB */
+	{ 0xC14000000000, 0x100000, 11, 32, 1, 0, 0xFFFFF },
+	/* DSS(0..15)_PF_BAR0 : 4 GB stride, regs end at 0x600004 */
+	{ 0xC20000000000, 0x800000, 16, 32, 1, 0, 0x7FFFFF },
+	/* TAD(0..83)_PF_BAR0 : 4 GB stride, regs end at 0x30900 */
+	{ 0xC30000000000, 0x800000, 84, 32, 1, 0, 0x7FFFFF },
+	/*
+	 * DTX : per-block DTX CSRs sit at 0xC10E_xxxx_xxxx (highest
+	 * 0xC10E101D0080), so map the low 512 MB. The per-block layout
+	 * differs from CN10K; callers must use the CN20K offsets.
+	 */
+	{ 0xC10E00000000, 0x20000000, 1, 0, 1, 0, 0x1FFFFFFF },
+	/* DTX second block (DTX regs at 0xC10F00000000..0x60) */
+	{ 0xC10F00000000, 0x10000, 1, 0, 1, 0, 0xFFFF },
+	/* OCLA(0..41)_PF_BAR0 : per-tile mesh OCLAs, 8 MB each, 4 GB stride */
+	{ 0xC80000000000, 0x800000, 42, 32, 1, 0, 0x7FFFFF },
+	/*
+	 * OCLA(252..254)_PF_BAR0 : RCPLX, MAI and coprocessor OCLAs are sparse
+	 * and cannot share a row with 0..41 within MAX_ALPHA, one row each.
+	 */
+	{ 0xC8FC00000000, 0x800000, 1, 0, 1, 0, 0x7FFFFF },
+	{ 0xC8FD00000000, 0x800000, 1, 0, 1, 0, 0x7FFFFF },
+	{ 0xC8FE00000000, 0x800000, 1, 0, 1, 0, 0x7FFFFF },
 };
 
 /*
