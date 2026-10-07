@@ -651,6 +651,7 @@ void rvu_program_channels(struct rvu *rvu)
 	if (is_cn20k(rvu->pdev)) {
 		rvu_cn20k_cpt_chan_cfg(rvu);
 		rvu_cn20k_lbk_set_channels(rvu);
+		rvu_cn20k_rpm2_x2p_p2x_cfg(rvu);
 		return;
 	}
 	rvu_lbk_set_channels(rvu);

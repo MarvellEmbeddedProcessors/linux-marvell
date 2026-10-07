@@ -967,12 +967,22 @@ static void rvu_cn20k_mcs_set_channel(struct rvu *rvu, u16 base)
 
 static void rvu_cn20ka_mcs_set_lmac_cnt(struct rvu *rvu)
 {
+	struct hwinfo *hw;
+	struct mcs *mcs;
+	int mcs_id;
+
+	for (mcs_id = 0; mcs_id < rvu->mcs_blk_cnt; mcs_id++) {
+		mcs = mcs_get_pdata(mcs_id);
+		if (!mcs)
+			continue;
+		hw = mcs->hw;
+		hw->lmac_cnt = mcs->mcs_id ? 4 : 16;
+	}
 	/* Set LMAC channel mapping for CN20KA MCS blocks */
 	rvu_cn20k_mcs_set_channel(rvu, rvu->hw->cgx_chan_base);
 
 	/* Populate LMAC bitmap based on MCS block setup */
 	rvu_mcs_set_lmac_bmap(rvu);
-	/* TODO: If RPM2 uses x2p2 config mcs1 */
 }
 
 #define CNF20KA_MCS_ID_WITH_SINGLE_LMAC 4

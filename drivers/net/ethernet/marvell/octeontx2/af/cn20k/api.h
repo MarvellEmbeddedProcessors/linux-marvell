@@ -43,4 +43,5 @@ int cn20k_register_flr_me_afpf_interrupts(struct rvu *rvu);
 void cn20k_flr_finish(struct rvu *rvu, int pf);
 void cn20k_disable_flr_me(struct rvu *rvu);
 int cplt_lmac_cnt(struct rvu *rvu, int node);
+void rvu_cn20k_rpm2_x2p_p2x_cfg(struct rvu *rvu);
 #endif /* CN20K_API_H */

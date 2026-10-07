@@ -7,6 +7,7 @@
 #include <linux/xarray.h>
 #include <linux/bitfield.h>
 #include "api.h"
+#include "cgx.h"
 
 /* Channel is a 12bit field.
  * 4096 channels are assigned as below across RPM, LBK, SDP and CPT interfaces.
@@ -105,9 +106,43 @@ int rvu_cn20k_set_channels_base(struct rvu *rvu)
 	return 0;
 }
 
-static inline void rvu_cn20k_x2p_p2x_link_cfg(struct rvu *rvu)
+#define RPMX_CMRX_CFG_P2X_SEL_MASK	GENMASK_ULL(61, 59)
+#define RPMX_CMRX_CFG_X2P_SEL_MASK	GENMASK_ULL(58, 56)
+#define NIX_AF_LINKX_X2P_SEL_MASK	GENMASK_ULL(21, 20)
+#define NIX_AF_LINKX_P2X_SEL_MASK	GENMASK_ULL(26, 25)
+
+void rvu_cn20k_rpm2_x2p_p2x_cfg(struct rvu *rvu)
 {
- /* TODO */
+	struct rvu_hwinfo *hw = rvu->hw;
+	int blkaddr, link, nix_link = 0;
+	int cgx = 2, lmac, x2p_sel = 2;
+	u64 cfg;
+
+	if (is_cnf20ka(rvu->pdev))
+		return;
+
+	blkaddr = rvu_get_blkaddr(rvu, BLKTYPE_NIX, 0);
+	if (blkaddr < 0)
+		return;
+
+	/* Always map RPM2 to X2P 2*/
+	for (link = 0; link < hw->cgx_links; link++, nix_link++) {
+		cfg = rvu_read64(rvu, blkaddr, NIX_AF_LINKX_CFG(link));
+		if (link < hw->cgx_links - 4)
+			continue;
+		cfg &= ~(NIX_AF_LINKX_X2P_SEL_MASK | NIX_AF_LINKX_P2X_SEL_MASK);
+		cfg |=	FIELD_PREP(NIX_AF_LINKX_X2P_SEL_MASK, x2p_sel);
+		cfg |=	FIELD_PREP(NIX_AF_LINKX_P2X_SEL_MASK, x2p_sel);
+		rvu_write64(rvu, blkaddr, NIX_AF_LINKX_CFG(nix_link), cfg);
+	}
+
+	for (lmac = 0; lmac < hw->lmac_per_cgx; lmac++) {
+		cfg = cgx_lmac_read(cgx, lmac, RPMX_CMRX_CFG);
+		cfg &= ~(RPMX_CMRX_CFG_X2P_SEL_MASK | RPMX_CMRX_CFG_P2X_SEL_MASK);
+		cfg |=	FIELD_PREP(RPMX_CMRX_CFG_X2P_SEL_MASK, x2p_sel);
+		cfg |=	FIELD_PREP(RPMX_CMRX_CFG_P2X_SEL_MASK, x2p_sel);
+		cgx_lmac_write(cgx, lmac, RPMX_CMRX_CFG, cfg);
+	}
 }
 
 void rvu_cn20k_cpt_chan_cfg(struct rvu *rvu)
