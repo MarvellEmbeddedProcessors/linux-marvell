@@ -98,6 +98,7 @@ static int cn10k_ecb_aes_encrypt(struct otx2_nic *pfvf, u8 *sak,
 	struct skcipher_request *req = NULL;
 	struct scatterlist sg_src, sg_dst;
 	struct crypto_skcipher *tfm;
+	u8 *out = NULL;
 	DECLARE_CRYPTO_WAIT(wait);
 	int err;
 
@@ -105,6 +106,12 @@ static int cn10k_ecb_aes_encrypt(struct otx2_nic *pfvf, u8 *sak,
 	if (IS_ERR(tfm)) {
 		dev_err(pfvf->dev, "failed to allocate transform for ecb-aes\n");
 		return PTR_ERR(tfm);
+	}
+
+	out = kzalloc(CN10K_MAX_HASH_LEN, GFP_KERNEL);
+	if (!out) {
+		crypto_free_skcipher(tfm);
+		return -ENOMEM;
 	}
 
 	req = skcipher_request_alloc(tfm, GFP_KERNEL);
@@ -122,7 +129,7 @@ static int cn10k_ecb_aes_encrypt(struct otx2_nic *pfvf, u8 *sak,
 
 	/* build sg list */
 	sg_init_one(&sg_src, data, CN10K_MAX_HASH_LEN);
-	sg_init_one(&sg_dst, hash, CN10K_MAX_HASH_LEN);
+	sg_init_one(&sg_dst, out, CN10K_MAX_HASH_LEN);
 
 	skcipher_request_set_callback(req, 0, crypto_req_done, &wait);
 	skcipher_request_set_crypt(req, &sg_src, &sg_dst,
@@ -130,11 +137,14 @@ static int cn10k_ecb_aes_encrypt(struct otx2_nic *pfvf, u8 *sak,
 
 	err = crypto_skcipher_encrypt(req);
 	err = crypto_wait_req(err, &wait);
+	if (!err)
+		memcpy(hash, out, CN10K_MAX_HASH_LEN);
 
 free_req:
 	skcipher_request_free(req);
 free_tfm:
 	crypto_free_skcipher(tfm);
+	kfree(out);
 	return err;
 }
 
