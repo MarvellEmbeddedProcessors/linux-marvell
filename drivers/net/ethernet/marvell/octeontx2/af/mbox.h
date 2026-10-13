@@ -2071,6 +2071,8 @@ struct sso_grp_stash_cfg {
 	u8 ena;
 	u8 offset:4;
 	u8 num_linesm1:4;
+	u8 rsv_llc:1;
+	u8 rsvd:7;
 };
 
 struct sso_grp_stats {
