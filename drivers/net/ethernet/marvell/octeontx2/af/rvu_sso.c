@@ -1219,6 +1219,7 @@ int rvu_mbox_handler_sso_grp_stash_config(struct rvu *rvu,
 		return SSO_AF_ERR_LF_INVALID;
 
 	reg = req->ena;
+	reg |= (u64)req->rsv_llc << 1;
 	reg |= (u64)req->offset << 8;
 	reg |= (u64)req->num_linesm1 << 4;
 
