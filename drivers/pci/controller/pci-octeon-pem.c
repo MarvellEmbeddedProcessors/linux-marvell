@@ -51,12 +51,24 @@ static struct pcie_device *to_pciehp_dev(struct pci_dev *dev)
 	return to_pcie_device(device);
 }
 
+static void pem_release_hotplug_bridge_windows(struct pci_dev *bridge)
+{
+	int i;
+
+	if (!bridge->is_hotplug_bridge)
+		return;
+
+	for (i = PCI_BRIDGE_RESOURCES; i <= PCI_BRIDGE_RESOURCE_END; i++)
+		pci_release_resource(bridge, i);
+}
+
 static void pem_recover_rc_link(struct work_struct *ws)
 {
 	struct pem_ctlr *pem = container_of(ws, struct pem_ctlr,
 					    recover_rc_work);
 	struct pci_dev *pem_dev = pem->pdev;
 	struct pci_dev *root_port;
+	struct pci_dev *bridge;
 	struct pci_bus *bus;
 	struct controller *ctrl;
 	int rc_domain, timeout = 100;
@@ -125,6 +137,21 @@ static void pem_recover_rc_link(struct work_struct *ws)
 	while ((bus = pci_find_next_bus(bus)) != NULL)
 		if (bus->domain_nr == rc_domain)
 			pci_rescan_bus(bus);
+
+	/*
+	 * pci_rescan_bus() assigns bridge windows with the 2MB hotplug
+	 * default on an empty bus.  Release them so pciehp can size and
+	 * assign windows for the actual device BARs on the next hot-add.
+	 * Only bridge window resources (PCI_BRIDGE_RESOURCES+) are
+	 * touched; the root port's own BARs are left unchanged.
+	 */
+	bridge = pci_get_domain_bus_and_slot(rc_domain, 0, 0);
+	if (bridge  && bridge->subordinate &&
+		list_empty(&bridge->subordinate->devices)) {
+		pem_release_hotplug_bridge_windows(bridge);
+		pci_dev_put(bridge);
+	}
+
 	pci_unlock_rescan_remove();
 	pci_dev_put(root_port);
 
