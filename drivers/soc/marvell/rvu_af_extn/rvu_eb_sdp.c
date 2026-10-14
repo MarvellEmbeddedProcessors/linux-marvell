@@ -28,6 +28,8 @@
 
 #define SDP_EVF_RSRCID_MAX		256
 
+#define SDP_MAX_VFS_PER_EPF		127
+
 #define SDP_RID_LUT_INVALID		0xFFFF
 
 #define SDP_MAX_VECS			81
@@ -353,7 +355,7 @@ static void cn20k_sdp_load_vfrid_cache(struct rvu *rvu)
 		epf = FIELD_GET(SDP_AF_VFRID_TBL_EPF, val);
 		vf = FIELD_GET(SDP_AF_VFRID_TBL_VF, val);
 
-		if (epf >= MAX_EPFS || vf >= SDP_EVF_RSRCID_MAX) {
+		if (epf >= MAX_EPFS || vf >= SDP_MAX_VFS_PER_EPF) {
 			dev_err(rvu->dev,
 				"SDP: VFRID%d has invalid EPF%u/VF%u\n",
 				rid, epf, vf);
@@ -361,7 +363,7 @@ static void cn20k_sdp_load_vfrid_cache(struct rvu *rvu)
 		}
 
 		sdp->vf_rsrc_map[rid] = (epf << EPF_PF_SHIFT) | (vf + 1);
-		sdp->vf_rid_lut[epf * SDP_EVF_RSRCID_MAX + vf] = rid;
+		sdp->vf_rid_lut[epf * SDP_MAX_VFS_PER_EPF + vf] = rid;
 		loaded++;
 	}
 
@@ -391,7 +393,7 @@ static int cn20k_sdp_rings_init(struct rvu *rvu)
 	if (!sdp->vf_rsrc_map)
 		return  -ENOMEM;
 
-	sdp->vf_rid_lut = kcalloc((size_t)MAX_EPFS * SDP_EVF_RSRCID_MAX,
+	sdp->vf_rid_lut = kcalloc((size_t)MAX_EPFS * SDP_MAX_VFS_PER_EPF,
 				  sizeof(u16), GFP_KERNEL);
 	if (!sdp->vf_rid_lut) {
 		err = -ENOMEM;
@@ -400,7 +402,7 @@ static int cn20k_sdp_rings_init(struct rvu *rvu)
 
 	memset(sdp->vf_rsrc_map, 0xFF, SDP_EVF_RSRCID_MAX * sizeof(u16));
 	memset(sdp->vf_rid_lut, 0xFF,
-	       (size_t)MAX_EPFS * SDP_EVF_RSRCID_MAX * sizeof(u16));
+	       (size_t)MAX_EPFS * SDP_MAX_VFS_PER_EPF * sizeof(u16));
 
 	cfg = rvu_read64(rvu, BLKADDR_SDP, SDP_AF_CONST);
 	max_rings = FIELD_GET(SDP_AF_CONST_RINGS, cfg);
@@ -526,7 +528,7 @@ static int cn20k_sdp_get_vfrid(struct rvu *rvu, u16 epcifunc)
 	u16 vf = get_sdp_evf(epcifunc);
 	u16 rid;
 
-	if (epf >= MAX_EPFS || !vf || vf - 1 >= SDP_EVF_RSRCID_MAX) {
+	if (epf >= MAX_EPFS || !vf || vf - 1 >= SDP_MAX_VFS_PER_EPF) {
 		dev_err(rvu->dev,
 			"SDP: epcifunc 0x%04x -> EPF%u VF%u out of VFRID lookup range\n",
 			epcifunc, epf, vf);
@@ -534,7 +536,7 @@ static int cn20k_sdp_get_vfrid(struct rvu *rvu, u16 epcifunc)
 	}
 	vf -= 1;
 
-	rid = sdp->vf_rid_lut[epf * SDP_EVF_RSRCID_MAX + vf];
+	rid = sdp->vf_rid_lut[epf * SDP_MAX_VFS_PER_EPF + vf];
 	if (rid == SDP_RID_LUT_INVALID) {
 		dev_err(rvu->dev,
 			"SDP: no VFRID cached for EPF%u VF%u (epcifunc 0x%04x)\n",
@@ -884,7 +886,7 @@ int rvu_mbox_handler_sdp_vf_link_state_get(struct rvu *rvu,
 	u16 rvu_pcifunc;
 	struct rvu_pfvf *pfvf;
 
-	if (epf_id >= SDP_MAX_EPF || vf_idx > SDP_EVF_RSRCID_MAX) {
+	if (epf_id >= SDP_MAX_EPF || vf_idx > SDP_MAX_VFS_PER_EPF) {
 		dev_err(rvu->dev,
 			"SDP GET_LINK_STATE: epcifunc 0x%04x -> EPF%u VF%u out of range\n",
 			epcifunc, epf_id, vf_idx);
@@ -894,7 +896,7 @@ int rvu_mbox_handler_sdp_vf_link_state_get(struct rvu *rvu,
 	/* vf_idx 0 (EPF itself) always exists; a real VF must have an
 	 * ATF-provisioned VFRID, same check as cn20k_sdp_get_vfrid().
 	 */
-	if (vf_idx && sdp->vf_rid_lut[epf_id * SDP_EVF_RSRCID_MAX + vf_idx - 1] ==
+	if (vf_idx && sdp->vf_rid_lut[epf_id * SDP_MAX_VFS_PER_EPF + vf_idx - 1] ==
 	    SDP_RID_LUT_INVALID) {
 		dev_err(rvu->dev,
 			"SDP GET_LINK_STATE: EPF%u VF%u not provisioned\n",
