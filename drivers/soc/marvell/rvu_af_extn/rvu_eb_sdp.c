@@ -90,7 +90,7 @@ sdp_alloc_epf_up_vf_link_state(struct rvu *rvu, int epf_id)
 }
 
 static int cn20k_sdp_notify_epf_vf_link_state(struct rvu *rvu, u16 epcifunc,
-					      bool up)
+					      u8 state)
 {
 	struct otx2_mbox *mbox = &sdp_data.afepf_wq_info.mbox_up;
 	struct sdp_vf_link_state_req *req;
@@ -121,7 +121,7 @@ static int cn20k_sdp_notify_epf_vf_link_state(struct rvu *rvu, u16 epcifunc,
 	vf_idx = get_sdp_evf(epcifunc);
 	req->hdr.pcifunc = epcifunc;
 	req->vf_idx = vf_idx;
-	req->up = up ? 1 : 0;
+	req->state = state;
 
 	otx2_mbox_wait_for_zero(mbox, epf_id);
 	otx2_mbox_msg_send_up(mbox, epf_id);
@@ -148,6 +148,31 @@ static u16 cn20k_get_rvu_pcifunc(struct rvu *rvu, u16 epcifunc)
 	rvu_pcifunc |= (host_vf + 1);
 
 	return rvu_pcifunc;
+}
+
+static bool cn20k_sdp_vf_has_nix_npa(struct rvu *rvu, u16 pcifunc)
+{
+	struct rvu_hwinfo *hw = rvu->hw;
+	int blkaddr;
+
+	if (rvu_get_lf(rvu, &hw->block[BLKADDR_NPA], pcifunc, 0) < 0)
+		return false;
+
+	blkaddr = rvu_get_blkaddr(rvu, BLKTYPE_NIX, pcifunc);
+	if (blkaddr < 0)
+		return false;
+
+	return rvu_get_lf(rvu, &hw->block[blkaddr], pcifunc, 0) >= 0;
+}
+
+static u8 cn20k_sdp_vf_state(struct rvu *rvu, u16 rvu_pcifunc, bool up)
+{
+	u8 state = up ? SDP_VF_STATE_UP : 0;
+
+	if (cn20k_sdp_vf_has_nix_npa(rvu, rvu_pcifunc))
+		state |= SDP_VF_STATE_RVU_RSRC;
+
+	return state;
 }
 
 #define RVU_GEN_PF_START	61
@@ -868,9 +893,12 @@ static void sdp_link_notify_task(struct work_struct *work)
 	struct sdp_link_notify_work *lnw =
 		container_of(work, struct sdp_link_notify_work, work);
 	struct rvu *rvu = lnw->rvu;
+	u16 rvu_pcifunc = cn20k_get_rvu_pcifunc(rvu, lnw->epcifunc);
 
 	mutex_lock(&rvu->mbox_lock);
-	cn20k_sdp_notify_epf_vf_link_state(rvu, lnw->epcifunc, lnw->up);
+	cn20k_sdp_notify_epf_vf_link_state(rvu, lnw->epcifunc,
+					   cn20k_sdp_vf_state(rvu, rvu_pcifunc,
+							      lnw->up));
 	mutex_unlock(&rvu->mbox_lock);
 
 	kfree(lnw);
@@ -961,7 +989,7 @@ int rvu_mbox_handler_sdp_vf_link_state_get(struct rvu *rvu,
 	pfvf = rvu_get_pfvf(rvu, rvu_pcifunc);
 
 	rsp->vf_idx = vf_idx;
-	rsp->up = pfvf->sdp_cfg.link_up;
+	rsp->state = cn20k_sdp_vf_state(rvu, rvu_pcifunc, pfvf->sdp_cfg.link_up);
 
 	return 0;
 }

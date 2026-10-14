@@ -151,7 +151,9 @@ struct sdp_free_vfs_req {
 struct sdp_vf_link_state_req {
 	struct mbox_msghdr hdr;
 	u16 vf_idx;   /* 0 = EPF itself, n = VF (n - 1) under it */
-	u8  up;       /* 1 = UP, 0 = DOWN */
+#define SDP_VF_STATE_UP		BIT(0)
+#define SDP_VF_STATE_RVU_RSRC	BIT(1)
+	u8  state;
 	u8  reserved[5];
 };
 
