@@ -15,6 +15,8 @@ static struct mcs_ops cnf10kb_mcs_ops   = {
 	.mcs_flowid_secy_map		= cnf10kb_mcs_flowid_secy_map,
 	.mcs_bbe_intr_handler		= cnf10kb_mcs_bbe_intr_handler,
 	.mcs_pab_intr_handler		= cnf10kb_mcs_pab_intr_handler,
+	.mcs_rx_pn_thresh_reached_handler = mcs_rx_pn_thresh_reached_handler,
+	.mcs_tx_pn_thresh_reached_handler = cnf10kb_mcs_tx_pn_thresh_reached_handler,
 };
 
 struct mcs_ops *cnf10kb_get_mac_ops(void)

@@ -46,6 +46,7 @@
 /* MCS Interrupt Vector */
 #define MCS_CNF10KB_INT_VEC_IP	0x13
 #define MCS_CN10KB_INT_VEC_IP	0x53
+#define MCS_CN20KA_INT_VEC_IP	0x53
 
 #define MCS_MAX_BBE_INT			8ULL
 #define MCS_BBE_INT_MASK		0xFFULL
@@ -168,6 +169,8 @@ struct mcs_ops {
 	void	(*mcs_flowid_secy_map)(struct mcs *mcs, struct secy_mem_map *map, int dir);
 	void	(*mcs_bbe_intr_handler)(struct mcs *mcs, u64 intr, enum mcs_direction dir);
 	void	(*mcs_pab_intr_handler)(struct mcs *mcs, u64 intr, enum mcs_direction dir);
+	void	(*mcs_rx_pn_thresh_reached_handler)(struct mcs *mcs);
+	void	(*mcs_tx_pn_thresh_reached_handler)(struct mcs *mcs);
 };
 
 extern struct pci_driver mcs_driver;
@@ -240,6 +243,9 @@ void cnf10kb_mcs_tx_pn_wrapped_handler(struct mcs *mcs);
 void cnf10kb_mcs_bbe_intr_handler(struct mcs *mcs, u64 intr, enum mcs_direction dir);
 void cnf10kb_mcs_pab_intr_handler(struct mcs *mcs, u64 intr, enum mcs_direction dir);
 
+/* Shared (CN10KB and CNF10KB) RX PN threshold handler */
+void mcs_rx_pn_thresh_reached_handler(struct mcs *mcs);
+
 /* CN20K APIs */
 struct mcs_ops *cn20ka_get_mac_ops(void);
 void cn20k_mcs_get_port_cfg(struct mcs *mcs, struct mcs_port_cfg_get_req *req,
@@ -247,6 +253,8 @@ void cn20k_mcs_get_port_cfg(struct mcs *mcs, struct mcs_port_cfg_get_req *req,
 void cn20k_mcs_set_port_cfg(struct mcs *mcs, struct mcs_port_cfg_set_req *req);
 void cn20k_mcs_pn_threshold_set(struct mcs *mcs, struct mcs_set_pn_threshold *pn);
 void cn20k_mcs_assign_ids(struct mcs *mcs);
+void cn20k_mcs_rx_pn_thresh_reached_handler(struct mcs *mcs);
+void cn20k_mcs_tx_pn_thresh_reached_handler(struct mcs *mcs);
 
 /* Stats APIs */
 void mcs_get_sc_stats(struct mcs *mcs, struct mcs_sc_stats *stats, int id, int dir);

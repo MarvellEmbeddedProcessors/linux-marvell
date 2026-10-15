@@ -926,7 +926,7 @@ static void cn10kb_mcs_tx_pn_thresh_reached_handler(struct mcs *mcs)
 	}
 }
 
-static void mcs_rx_pn_thresh_reached_handler(struct mcs *mcs)
+void mcs_rx_pn_thresh_reached_handler(struct mcs *mcs)
 {
 	struct mcs_intr_event event = { 0 };
 	int sa, reg;
@@ -1045,7 +1045,7 @@ static irqreturn_t mcs_ip_intr_handler(int irq, void *mcs_irq)
 		cpm_intr = mcs_reg_read(mcs, MCSX_CPM_RX_SLAVE_RX_INT);
 
 		if (cpm_intr & MCS_CPM_RX_INT_PN_THRESH_REACHED)
-			mcs_rx_pn_thresh_reached_handler(mcs);
+			mcs->mcs_ops->mcs_rx_pn_thresh_reached_handler(mcs);
 
 		if (cpm_intr & MCS_CPM_RX_INT_ALL)
 			mcs_rx_misc_intr_handler(mcs, cpm_intr);
@@ -1058,12 +1058,8 @@ static irqreturn_t mcs_ip_intr_handler(int irq, void *mcs_irq)
 	if (intr & MCS_CPM_TX_INT_ENA) {
 		cpm_intr = mcs_reg_read(mcs, MCSX_CPM_TX_SLAVE_TX_INT);
 
-		if (cpm_intr & MCS_CPM_TX_INT_PN_THRESH_REACHED) {
-			if (mcs->hw->mcs_devtype == CNF10KB_MCS)
-				cnf10kb_mcs_tx_pn_thresh_reached_handler(mcs);
-			else
-				cn10kb_mcs_tx_pn_thresh_reached_handler(mcs);
-		}
+		if (cpm_intr & MCS_CPM_TX_INT_PN_THRESH_REACHED)
+			mcs->mcs_ops->mcs_tx_pn_thresh_reached_handler(mcs);
 
 		if (cpm_intr & MCS_CPM_TX_INT_SA_NOT_VALID)
 			mcs_tx_misc_intr_handler(mcs, cpm_intr);
@@ -1193,9 +1189,6 @@ static int mcs_register_interrupts(struct mcs *mcs)
 {
 	int ret = 0;
 
-	if (is_cn20k(mcs->pdev))
-		return 0;
-
 	mcs->num_vec = pci_msix_vec_count(mcs->pdev);
 
 	ret = pci_alloc_irq_vectors(mcs->pdev, mcs->num_vec,
@@ -1216,7 +1209,20 @@ static int mcs_register_interrupts(struct mcs *mcs)
 	/* MCS enable IP interrupts */
 	mcs_reg_write(mcs, MCSX_IP_INT_ENA_W1S, BIT_ULL(0));
 
-	/* Enable CPM Rx/Tx interrupts */
+	/* Enable CPM Rx/Tx interrupts. BBE and PAB have no handlers on
+	 * CN20K, so leave them disabled there.
+	 */
+	if (is_cn20k(mcs->pdev)) {
+		mcs_reg_write(mcs, MCSX_TOP_SLAVE_INT_SUM_ENB,
+			      MCS_CPM_RX_INT_ENA | MCS_CPM_TX_INT_ENA);
+
+		mcs_reg_write(mcs, MCSX_CPM_TX_SLAVE_TX_INT_ENB,
+			      MCS_CPM_TX_INT_PN_THRESH_REACHED);
+		mcs_reg_write(mcs, MCSX_CPM_RX_SLAVE_RX_INT_ENB,
+			      MCS_CPM_RX_INT_PN_THRESH_REACHED);
+		goto alloc_tx_sa_active;
+	}
+
 	mcs_reg_write(mcs, MCSX_TOP_SLAVE_INT_SUM_ENB,
 		      MCS_CPM_RX_INT_ENA | MCS_CPM_TX_INT_ENA |
 		      MCS_BBE_RX_INT_ENA | MCS_BBE_TX_INT_ENA |
@@ -1231,6 +1237,7 @@ static int mcs_register_interrupts(struct mcs *mcs)
 	mcs_reg_write(mcs, MCSX_PAB_RX_SLAVE_PAB_INT_ENB, 0xFFFFFULL);
 	mcs_reg_write(mcs, MCSX_PAB_TX_SLAVE_PAB_INT_ENB, 0xFFFFFULL);
 
+alloc_tx_sa_active:
 	mcs->tx_sa_active = alloc_mem(mcs, mcs->hw->sc_entries);
 	if (!mcs->tx_sa_active) {
 		ret = -ENOMEM;
@@ -1615,6 +1622,8 @@ static struct mcs_ops cn10kb_mcs_ops = {
 	.mcs_flowid_secy_map		= cn10kb_mcs_flowid_secy_map,
 	.mcs_bbe_intr_handler		= cn10kb_mcs_bbe_intr_handler,
 	.mcs_pab_intr_handler		= cn10kb_mcs_pab_intr_handler,
+	.mcs_rx_pn_thresh_reached_handler = mcs_rx_pn_thresh_reached_handler,
+	.mcs_tx_pn_thresh_reached_handler = cn10kb_mcs_tx_pn_thresh_reached_handler,
 };
 
 static int mcs_probe(struct pci_dev *pdev, const struct pci_device_id *id)

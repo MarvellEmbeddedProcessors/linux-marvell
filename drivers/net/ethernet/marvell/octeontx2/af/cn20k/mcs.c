@@ -22,6 +22,7 @@ static void cn20k_mcs_set_hw_capabilities(struct mcs *mcs)
 	hw->lmac_cnt = 20;		/* lmacs/ports per mcs block */
 	hw->mcs_x2p_intf = 1;		/* x2p clabration intf */
 	hw->mcs_blks = 1;		/* MCS blocks */
+	hw->ip_vec = MCS_CN20KA_INT_VEC_IP; /* IP vector */
 }
 
 #define MCS_PN_THR		GENMASK_ULL(31, 0)
@@ -202,6 +203,48 @@ static void cn20k_mcs_rx_sa_mem_map_write(struct mcs *mcs,
 	mcs_reg_write(mcs, reg, val);
 }
 
+static void cn20k_mcs_pn_thresh_reached_handler(struct mcs *mcs,
+						enum mcs_direction dir)
+{
+	struct mcs_intr_event event = { 0 };
+	struct mcs_rsrc_map *map;
+	u64 intr_mask, intr;
+	int sa, reg;
+
+	map = (dir == MCS_RX) ? &mcs->rx : &mcs->tx;
+	intr_mask = (dir == MCS_RX) ? MCS_CPM_RX_PN_THRESH_REACHED_INT :
+				      MCS_CPM_TX_PN_THRESH_REACHED_INT;
+
+	/* Check expired SAs */
+	for (reg = 0; reg < (mcs->hw->sa_entries / 64); reg++) {
+		if (dir == MCS_RX)
+			intr = mcs_reg_read(mcs, MCSX_CPM_RX_SLAVE_PN_THR_REACHED(reg));
+		else
+			intr = mcs_reg_read(mcs, MCSX_CPM_TX_SLAVE_PN_THR_REACHED(reg));
+
+		for (sa = 0; sa < 64; sa++) {
+			if (!(intr & BIT_ULL(sa)))
+				continue;
+
+			event.mcs_id = mcs->mcs_id;
+			event.intr_mask = intr_mask;
+			event.sa_id = sa + (reg * 64);
+			event.pcifunc = map->sa2pf_map[event.sa_id];
+			mcs_add_intr_wq_entry(mcs, &event);
+		}
+	}
+}
+
+void cn20k_mcs_rx_pn_thresh_reached_handler(struct mcs *mcs)
+{
+	cn20k_mcs_pn_thresh_reached_handler(mcs, MCS_RX);
+}
+
+void cn20k_mcs_tx_pn_thresh_reached_handler(struct mcs *mcs)
+{
+	cn20k_mcs_pn_thresh_reached_handler(mcs, MCS_TX);
+}
+
 static struct mcs_ops cn20k_mcs_ops   = {
 	.mcs_set_hw_capabilities	= cn20k_mcs_set_hw_capabilities,
 	.mcs_parser_cfg			= cn20k_mcs_parser_cfg,
@@ -211,6 +254,8 @@ static struct mcs_ops cn20k_mcs_ops   = {
 	.mcs_flowid_secy_map		= cn20k_mcs_flowid_secy_map,
 	.mcs_bbe_intr_handler		= NULL,
 	.mcs_pab_intr_handler		= NULL,
+	.mcs_rx_pn_thresh_reached_handler = cn20k_mcs_rx_pn_thresh_reached_handler,
+	.mcs_tx_pn_thresh_reached_handler = cn20k_mcs_tx_pn_thresh_reached_handler,
 };
 
 struct mcs_ops *cn20ka_get_mac_ops(void)

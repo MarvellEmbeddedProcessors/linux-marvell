@@ -281,7 +281,7 @@ enum mcs_devtype {
 #define MCSX_BBE_RX_SLAVE_BBE_INT_ENB ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0xe08ull, 0x168ull, 0xe08ull);	\
+	offset = MCS_CHOOSE_OFFSET(0xe08ull, 0x168ull, 0x6c8ull);	\
 	offset; })
 
 #define MCSX_BBE_RX_SLAVE_BBE_INT_INTR_RW ({	\
@@ -305,7 +305,7 @@ enum mcs_devtype {
 #define MCSX_BBE_TX_SLAVE_BBE_INT_ENB ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x1280ull, 0x1e8ull, 0x1280ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x1280ull, 0x1e8ull, 0x828ull);	\
 	offset; })
 
 #define MCSX_PAB_RX_SLAVE_PAB_INT ({	\
@@ -317,7 +317,7 @@ enum mcs_devtype {
 #define MCSX_PAB_RX_SLAVE_PAB_INT_ENB ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x16f8ull, 0x268ull, 0x16f8ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x16f8ull, 0x268ull, 0x8f0ull);	\
 	offset; })
 
 #define MCSX_PAB_RX_SLAVE_PAB_INT_INTR_RW ({	\
@@ -335,7 +335,7 @@ enum mcs_devtype {
 #define MCSX_PAB_TX_SLAVE_PAB_INT_ENB ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x2910ull, 0x388ull, 0x2910ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x2910ull, 0x388ull, 0xe20ull);	\
 	offset; })
 
 #define MCSX_PAB_TX_SLAVE_PAB_INT_INTR_RW ({	\
@@ -1030,37 +1030,37 @@ enum mcs_devtype {
 #define MCSX_TOP_SLAVE_INT_SUM ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0xc20ull, 0xab8ull, 0xc20ull);	\
+	offset = MCS_CHOOSE_OFFSET(0xc20ull, 0xab8ull, 0x6a0ull);	\
 	offset; })
 
 #define MCSX_TOP_SLAVE_INT_SUM_ENB ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0xc28ull, 0xac0ull, 0xc28ull);	\
+	offset = MCS_CHOOSE_OFFSET(0xc28ull, 0xac0ull, 0x6a8ull);	\
 	offset; })
 
 #define MCSX_CPM_RX_SLAVE_RX_INT ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x23c00ull, 0x0ad8ull, 0x23c00ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x23c00ull, 0x0ad8ull, 0x12758ull);	\
 	offset; })
 
 #define MCSX_CPM_RX_SLAVE_RX_INT_ENB ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x23c08ull, 0xae0ull, 0x23c08ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x23c08ull, 0xae0ull, 0x12760ull);	\
 	offset; })
 
 #define MCSX_CPM_TX_SLAVE_TX_INT ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x3d490ull, 0x54a0ull, 0x3d490ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x3d490ull, 0x54a0ull, 0x1db68ull);	\
 	offset; })
 
 #define MCSX_CPM_TX_SLAVE_TX_INT_ENB ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x3d498ull, 0x54a8ull, 0x3d498ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x3d498ull, 0x54a8ull, 0x1db70ull);	\
 	offset; })
 
 #define MCSX_PEX_RX_SLAVE_TCP_CFG		0x15d0
@@ -1081,4 +1081,6 @@ enum mcs_devtype {
 #define MCSX_CPM_RX_SLAVE_PNX_THR_MEM1(a)	(0x18e60 + (a) * 0x10)
 #define MCSX_CPM_TX_SLAVE_PNX_THR_MEM0(a)	(0x275e8 + (a) * 0x10)
 #define MCSX_CPM_TX_SLAVE_PNX_THR_MEM1(a)	(0x275f0 + (a) * 0x10)
+#define MCSX_CPM_RX_SLAVE_PN_THR_REACHED(a)	(0x129f0 + (a) * 0x8)
+#define MCSX_CPM_TX_SLAVE_PN_THR_REACHED(a)	(0x1dd50 + (a) * 0x8)
 #endif
