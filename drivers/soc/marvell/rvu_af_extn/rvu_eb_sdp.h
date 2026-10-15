@@ -48,7 +48,7 @@ M(SDP_READY, 0x1001, sdp_ready, msg_req, msg_rsp)		\
 M(SDP_RINGS_ALLOC, 0x1002, sdp_rings_alloc, sdp_rings_alloc_req, sdp_rings_alloc_rsp) \
 M(SDP_RINGS_FREE, 0x1003, sdp_rings_free, sdp_rings_free_req, msg_rsp) \
 M(SDP_RINGS_DEFAULT, 0x1004, sdp_rings_default, msg_req, sdp_rings_default_rsp) \
-M(SDP_HOST_ALLOC_VFS, 0x1005, sdp_host_alloc_vfs, sdp_host_alloc_vfs_req, msg_rsp) \
+M(SDP_HOST_ALLOC_VFS, 0x1005, sdp_host_alloc_vfs, sdp_host_alloc_vfs_req, sdp_host_alloc_vfs_rsp) \
 M(SDP_HOST_FREE_VFS, 0x1006, sdp_host_free_vfs, msg_req, msg_rsp) \
 M(SDP_VF_LINK_STATE_GET, 0x1007, sdp_vf_link_state_get, msg_req, sdp_vf_link_state_req)
 
@@ -70,6 +70,7 @@ MBOX_EBLOCK_UP_SDP_MESSAGES
  */
 enum sdp_af_status {
 	SDP_AF_CONFIG_PERM_DENIED		= -2001,
+	SDP_AF_VFS_UNAVAILABLE			= -2002,
 };
 
 /* SDP mbox message formats */
@@ -130,6 +131,12 @@ struct sdp_create_vfs_req {
 };
 
 struct sdp_host_alloc_vfs_req {
+	struct mbox_msghdr hdr;
+	u16 nr_vfs;
+	u16 rsvd[16];	/* Reserved */
+};
+
+struct sdp_host_alloc_vfs_rsp {
 	struct mbox_msghdr hdr;
 	u16 nr_vfs;
 	u16 rsvd[16];	/* Reserved */
