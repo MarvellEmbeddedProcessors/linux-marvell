@@ -716,14 +716,67 @@ int rvu_mbox_handler_sdp_rings_free(struct rvu *rvu,
 	return 0;
 }
 
+static u16 cn20k_sdp_max_host_vfs(struct rvu *rvu, u16 epf)
+{
+	u16 *lut = &rvu->hw->sdp.vf_rid_lut[epf * SDP_MAX_VFS_PER_EPF];
+	u16 vfs = 0;
+
+	while (vfs < SDP_MAX_VFS_PER_EPF && lut[vfs] != SDP_RID_LUT_INVALID)
+		vfs++;
+
+	return vfs;
+}
+
+static u16 cn20k_sdp_avail_host_vfs(struct rvu *rvu)
+{
+	struct rvu_hwinfo *hw = rvu->hw;
+	int nix_free, npa_free;
+
+	mutex_lock(&rvu->rsrc_lock);
+	nix_free = rvu_rsrc_free_count(&hw->block[BLKADDR_NIX0].lf);
+	npa_free = rvu_rsrc_free_count(&hw->block[BLKADDR_NPA].lf);
+	mutex_unlock(&rvu->rsrc_lock);
+
+	return min(nix_free, npa_free);
+}
+
 int rvu_mbox_handler_sdp_host_alloc_vfs(struct rvu *rvu,
 					struct sdp_host_alloc_vfs_req *req,
-					struct msg_rsp *rsp)
+					struct sdp_host_alloc_vfs_rsp *rsp)
 {
 	u16 rvu_pcifunc = cn20k_get_rvu_pcifunc(rvu, req->hdr.pcifunc);
 	struct rvu_pfvf *pfvf = rvu_get_pfvf(rvu, rvu_pcifunc);
 	struct sdp_config *sdp_cfg = &pfvf->sdp_cfg;
 	struct sdp_rsrc *sdp = &rvu->hw->sdp;
+	u16 epf = get_sdp_epf(req->hdr.pcifunc);
+	u16 max_vfs, avail_vfs;
+
+	if (epf >= MAX_EPFS)
+		return -EINVAL;
+
+	max_vfs = cn20k_sdp_max_host_vfs(rvu, epf);
+	avail_vfs = min(cn20k_sdp_avail_host_vfs(rvu), max_vfs);
+	rsp->nr_vfs = min(req->nr_vfs, avail_vfs);
+
+	if (req->nr_vfs > max_vfs) {
+		dev_warn(rvu->dev,
+			 "SDP: EPF%u requested %u VFs, firmware provides only %u\n",
+			 epf, req->nr_vfs, max_vfs);
+		return -EINVAL;
+	}
+
+	if (sdp_cfg->nr_host_vfs) {
+		dev_err(rvu->dev,
+			"VFs already created, free existing VFs and try\n");
+		return -EINVAL;
+	}
+
+	if (req->nr_vfs > avail_vfs) {
+		dev_warn(rvu->dev,
+			 "SDP: EPF%u requested %u VFs, only %u are available\n",
+			 epf, req->nr_vfs, avail_vfs);
+		return SDP_AF_VFS_UNAVAILABLE;
+	}
 
 	mutex_lock(&sdp->cfg_lock);
 
