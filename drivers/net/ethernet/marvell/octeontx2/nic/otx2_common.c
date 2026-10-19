@@ -2060,8 +2060,8 @@ void mbox_handler_nix_bp_enable(struct otx2_nic *pfvf,
 	int chan, chan_id;
 
 	for (chan = 0; chan < rsp->chan_cnt; chan++) {
-		chan_id = ((rsp->chan_bpid[chan] >> 10) & 0x7F);
-		pfvf->bpid[chan_id] = rsp->chan_bpid[chan] & 0x3FF;
+		chan_id = ((rsp->chan_bpid[chan] >> 11) & 0x1F);
+		pfvf->bpid[chan_id] = rsp->chan_bpid[chan] & 0x7FF;
 	}
 }
 EXPORT_SYMBOL(mbox_handler_nix_bp_enable);

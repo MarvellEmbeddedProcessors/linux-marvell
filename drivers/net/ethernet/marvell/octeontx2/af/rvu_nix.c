@@ -975,8 +975,8 @@ static int nix_bp_enable(struct rvu *rvu,
 
 	for (chan = 0; chan < req->chan_cnt; chan++) {
 		/* Map channel and bpid assign to it */
-		rsp->chan_bpid[chan] = ((req->chan_base + chan) & 0x7F) << 10 |
-					(bpid_base & 0x3FF);
+		rsp->chan_bpid[chan] = ((req->chan_base + chan) & 0x1F) << 11 |
+					(bpid_base & 0x7FF);
 		if (req->bpid_per_chan)
 			bpid_base++;
 	}
