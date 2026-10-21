@@ -185,7 +185,6 @@ static int otx2vf_process_mbox_msg_up(struct otx2_nic *vf,
 	}
 
 	dwork = &cfg->sdp_vf_work;
-	INIT_DELAYED_WORK(dwork, otx2_sdp_vf_task);
 
 	switch (req->id) {
 	case MBOX_MSG_CGX_LINK_EVENT:
@@ -246,7 +245,8 @@ static int otx2vf_process_mbox_msg_up(struct otx2_nic *vf,
 		WARN_ON(sizeof(*create_req) > sizeof(cfg->msg_buff));
 
 		memcpy(cfg->msg_buff, create_req, sizeof(*create_req));
-		schedule_delayed_work(dwork, msecs_to_jiffies(10));
+		/* sdp_vf_work is initialized once at probe. */
+		mod_delayed_work(system_wq, dwork, msecs_to_jiffies(10));
 
 		break;
 	case MBOX_MSG_SDP_FREE_VFS:
@@ -264,7 +264,8 @@ static int otx2vf_process_mbox_msg_up(struct otx2_nic *vf,
 		WARN_ON(sizeof(*free_req) > sizeof(cfg->msg_buff));
 
 		memcpy(cfg->msg_buff, free_req, sizeof(*free_req));
-		schedule_delayed_work(dwork, msecs_to_jiffies(10));
+		/* sdp_vf_work is initialized once at probe. */
+		mod_delayed_work(system_wq, dwork, msecs_to_jiffies(10));
 
 		break;
 	case MBOX_MSG_AF2PF_FDB_REFRESH:
@@ -991,6 +992,8 @@ static struct otx2_nic *otx2_pci_mbox_init(struct pci_dev *pdev)
 	if (err)
 		goto err_free_irq_vectors;
 
+	INIT_DELAYED_WORK(&vf->sdp_cfg.sdp_vf_work, otx2_sdp_vf_task);
+
 	/* Register mailbox interrupt */
 	err = otx2vf_register_mbox_intr(vf, true);
 	if (err)
@@ -1003,6 +1006,7 @@ static struct otx2_nic *otx2_pci_mbox_init(struct pci_dev *pdev)
 	return vf;
 
 err_disable_mbox_intr:
+	cancel_delayed_work_sync(&vf->sdp_cfg.sdp_vf_work);
 	otx2vf_disable_mbox_intr(vf);
 err_mbox_destroy:
 	otx2vf_vfaf_mbox_destroy(vf);
@@ -1179,6 +1183,7 @@ err_detach_rsrc:
 err_unreg_netdev:
 	unregister_netdev(netdev);
 err_disable_mbox_intr:
+	cancel_delayed_work_sync(&vf->sdp_cfg.sdp_vf_work);
 	otx2vf_disable_mbox_intr(vf);
 	otx2vf_vfaf_mbox_destroy(vf);
 	pci_set_drvdata(pdev, NULL);
@@ -1288,6 +1293,8 @@ static int otx2vf_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	err = otx2vf_vfaf_mbox_init(vf);
 	if (err)
 		goto err_free_irq_vectors;
+
+	INIT_DELAYED_WORK(&vf->sdp_cfg.sdp_vf_work, otx2_sdp_vf_task);
 
 	/* Register mailbox interrupt */
 	err = otx2vf_register_mbox_intr(vf, true);
@@ -1432,6 +1439,7 @@ err_detach_rsrc:
 		qmem_free(vf->dev, vf->dync_lmt);
 	otx2_detach_resources(&vf->mbox);
 err_disable_mbox_intr:
+	cancel_delayed_work_sync(&vf->sdp_cfg.sdp_vf_work);
 	otx2vf_disable_mbox_intr(vf);
 err_mbox_destroy:
 	otx2vf_vfaf_mbox_destroy(vf);
@@ -1469,6 +1477,7 @@ static void otx2vf_remove(struct pci_dev *pdev)
 	}
 #endif
 
+	cancel_delayed_work_sync(&vf->sdp_cfg.sdp_vf_work);
 	otx2_unregister_dl(vf);
 	unregister_netdev(netdev);
 	if (vf->otx2_wq) {
