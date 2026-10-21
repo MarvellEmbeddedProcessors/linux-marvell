@@ -488,8 +488,9 @@ static int rvu_gen_pf_process_mbox_msg_up(struct gen_pf_dev *pf,
 			WARN_ON(sizeof(req) > sizeof(config->cfg_buff)); \
 			memcpy(config->cfg_buff, req, sizeof(*req));	\
 									\
-			INIT_DELAYED_WORK(dwork, gen_pf_vf_task);	\
-			schedule_delayed_work(dwork, msecs_to_jiffies(10)); \
+			/* Initialized in rvu_gen_pf_vfcfg_init(). */	\
+			mod_delayed_work(system_wq, dwork,		\
+					 msecs_to_jiffies(10));		\
 		}							\
 									\
 		for_each_set_bit(vf, &req->vf_bmap2,			\
@@ -500,8 +501,9 @@ static int rvu_gen_pf_process_mbox_msg_up(struct gen_pf_dev *pf,
 			WARN_ON(sizeof(*req) > sizeof(config->cfg_buff)); \
 			memcpy(config->cfg_buff, req, sizeof(*req));	\
 									\
-			INIT_DELAYED_WORK(dwork, gen_pf_vf_task);	\
-			schedule_delayed_work(dwork, msecs_to_jiffies(10)); \
+			/* Initialized in rvu_gen_pf_vfcfg_init(). */	\
+			mod_delayed_work(system_wq, dwork,		\
+					 msecs_to_jiffies(10));		\
 		}							\
 									\
 		return 0;						\

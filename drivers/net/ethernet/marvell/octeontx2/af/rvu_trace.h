@@ -102,8 +102,8 @@ TRACE_EVENT(otx2_msg_process,
 			   __entry->err = err;
 			   __entry->pcifunc = pcifunc;
 	    ),
-	    TP_printk("[%s] msg:(%s) error:%d pcifunc:0x%x\n", __get_str(dev),
-		      otx2_mbox_id2name(__entry->id),
+	    TP_printk("[%s] msg:(%s)(0x%x) error:%d pcifunc:0x%x\n", __get_str(dev),
+		      otx2_mbox_id2name(__entry->id), __entry->id,
 		      __entry->err, __entry->pcifunc)
 );
 
