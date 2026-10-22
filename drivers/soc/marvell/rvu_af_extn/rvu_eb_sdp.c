@@ -32,6 +32,12 @@
 
 #define SDP_RID_LUT_INVALID		0xFFFF
 
+/* AF config dword PCP traps to finish a host function FLR.
+ * Payload is the CN20K pcifunc: PF at bits[15:9], function at bits[8:0].
+ * Function 0 is the PF; function 1 is that PF's first VF.
+ */
+#define SDP_PCP_FLR_DONE_CFG		0x238
+
 #define SDP_MAX_VECS			81
 
 struct sdp_drvdata sdp_data; /*global struct to hold mbox_wqs */
@@ -336,26 +342,67 @@ static void sdp_flr_handler(struct work_struct *work)
 	struct sdp_flr_work *flrwrk = container_of(work, struct sdp_flr_work,
 						   work);
 	struct sdp_rings_free_req free_req = { 0 };
+	u64 pending[SDP_FLR_RING_LINT_CNT];
 	struct rvu *rvu = flrwrk->rvu;
 	struct sdp_rsrc *sdp;
+	bool pending_left;
 	int vec, ring;
 	u16 epcifunc;
 	u64 rings;
 
 	sdp = &rvu->hw->sdp;
 
-	for (vec = 0; vec < SDP_FLR_RING_LINT_CNT; vec++) {
-		rings = flrwrk->regs[vec];
-		for_each_set_bit(ring, (unsigned long *)&rings, 64) {
-			epcifunc = sdp->fn_map[ring];
+	/*
+	 * Two host EPFs can FLR together. The IRQ ORs their ring bits into
+	 * flrwrk->regs under flr_intr_lock; this loop takes that snapshot so
+	 * a later IRQ cannot replace an EPF that has not been reported yet.
+	 */
+	do {
+		spin_lock(&sdp->flr_intr_lock);
+		memcpy(pending, flrwrk->regs, sizeof(pending));
+		memset(flrwrk->regs, 0, sizeof(flrwrk->regs));
+		spin_unlock(&sdp->flr_intr_lock);
 
-			free_req.hdr.pcifunc = epcifunc;
-			free_req.all = 1;
-			rvu_mbox_handler_sdp_rings_free(rvu, &free_req, NULL);
+		for (vec = 0; vec < SDP_FLR_RING_LINT_CNT; vec++) {
+			rings = pending[vec];
+			for_each_set_bit(ring, (unsigned long *)&rings, 64) {
+				unsigned int hw_ring = vec * 64 + ring;
+
+				if (hw_ring >= sdp->rings.max)
+					continue;
+
+				epcifunc = sdp->fn_map[hw_ring];
+				/* rings_free() clears every ring of this
+				 * function, so a later ring of the same
+				 * pcifunc is already 0xFFFF.
+				 */
+				if (epcifunc == 0xFFFF)
+					continue;
+
+				free_req.hdr.pcifunc = epcifunc;
+				free_req.all = 1;
+				rvu_mbox_handler_sdp_rings_free(rvu, &free_req,
+								NULL);
+
+				/* One PCP notice per host function, PF or VF.
+				 * epcifunc is already the CN20K pcifunc.
+				 */
+				pci_write_config_dword(rvu->pdev,
+						       SDP_PCP_FLR_DONE_CFG,
+						       epcifunc);
+			}
 		}
-	}
 
-	/* TODO Signal corresponding PF FLR to PCP via PCI VSEC cap */
+		spin_lock(&sdp->flr_intr_lock);
+		pending_left = false;
+		for (vec = 0; vec < SDP_FLR_RING_LINT_CNT; vec++) {
+			if (flrwrk->regs[vec]) {
+				pending_left = true;
+				break;
+			}
+		}
+		spin_unlock(&sdp->flr_intr_lock);
+	} while (pending_left);
 
 	for (vec = 0; vec < SDP_FLR_RING_LINT_CNT; vec++)
 		/* Enable interrupts back */
@@ -1356,10 +1403,11 @@ static irqreturn_t rvu_sdp_flr_intr_handler(int irq, void *cookie)
 
 		intr_status = rvu_read64(rvu, BLKADDR_SDP,
 					 SDP_AF_FLR_RING_LINTX(vec));
-		wrk->regs[vec] = intr_status;
 		if (!intr_status)
 			continue;
 
+		/* OR, do not replace: another EPF may already be pending. */
+		wrk->regs[vec] |= intr_status;
 		rvu_write64(rvu, BLKADDR_SDP,
 			    SDP_AF_FLR_RING_LINTX(vec), intr_status);
 		queue = true;
