@@ -263,6 +263,8 @@ enum mcs_devtype {
 #define MCSX_PEX_TX_SLAVE_ETYPE_ENABLE          0x968ull
 
 /* BEE */
+#define MCSX_BBE_RX_SLAVE_FIFO_CREDIT_CFGX(a)		(0x750ull + (a) * 0x8ull)
+#define MCSX_BBE_TX_SLAVE_FIFO_CREDIT_CFG		0x8b0ull
 #define MCSX_BBE_RX_SLAVE_PADDING_CTL			0xe08ull
 #define MCSX_BBE_TX_SLAVE_PADDING_CTL			0x12f8ull
 #define MCSX_BBE_RX_SLAVE_CAL_ENTRY			0x180ull

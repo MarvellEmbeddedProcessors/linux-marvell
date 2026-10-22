@@ -146,6 +146,15 @@ void cn20k_mcs_set_port_cfg(struct mcs *mcs, struct mcs_port_cfg_set_req *req)
 	mcs_reg_write(mcs, MCSX_PEX_TX_SLAVE_PORT_CFGX(req->port_id), val);
 }
 
+void cn20k_mcs_set_bbe_credits(struct mcs *mcs)
+{
+	int port;
+
+	for (port = 0; port < mcs->hw->lmac_cnt; port++)
+		mcs_reg_write(mcs, MCSX_BBE_RX_SLAVE_FIFO_CREDIT_CFGX(port), 0xA0);
+	mcs_reg_write(mcs, MCSX_BBE_TX_SLAVE_FIFO_CREDIT_CFG, 0x78);
+}
+
 static void cn20k_mcs_parser_cfg(struct mcs *mcs)
 {
 	u64 reg, val;
@@ -171,6 +180,9 @@ static void cn20k_mcs_parser_cfg(struct mcs *mcs)
 	/* TX */
 	reg = MCSX_PEX_TX_SLAVE_VLAN_CFGX(1);
 	mcs_reg_write(mcs, reg, val);
+
+	/* BEE credits config */
+	cn20k_mcs_set_bbe_credits(mcs);
 }
 
 static void cn20k_mcs_set_external_bypass(struct mcs *mcs, bool state)
