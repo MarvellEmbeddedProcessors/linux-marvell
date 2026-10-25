@@ -427,6 +427,42 @@ static int rvu_dbg_mcs_rx_secy_stats_display(struct seq_file *filp, void *unused
 
 RVU_DEBUG_SEQ_FOPS(mcs_rx_secy_stats, mcs_rx_secy_stats_display, NULL);
 
+/* CN20K only: dump per-SA egress status (expiry, active/valid, PN, threshold) */
+static int rvu_dbg_mcs_tx_sa_status_display(struct seq_file *filp, void *unused)
+{
+	struct mcs *mcs = filp->private;
+	u64 val, thr_reached, pn, thr;
+	int sc_id, sa;
+
+	mutex_lock(&mcs->stats_lock);
+
+	seq_puts(filp, "\n SC -> SA mapping\n");
+	for_each_set_bit(sc_id, mcs->tx.sc.bmap, mcs->hw->sc_entries) {
+		val = mcs_reg_read(mcs, MCSX_CPM_TX_SLAVE_SA_MAP_MEM_0X(sc_id));
+		seq_printf(filp,
+			   "sc%d: sa0=%llu(vld=%llu) sa1=%llu(vld=%llu) active=sa%llu rekey=%llu\n",
+			   sc_id,
+			   val & 0xFF, (val >> 17) & 1,
+			   (val >> 8) & 0xFF, (val >> 18) & 1,
+			   (val >> 19) & 1, (val >> 16) & 1);
+	}
+
+	seq_puts(filp, "\n SA status\n");
+	for_each_set_bit(sa, mcs->tx.sa.bmap, mcs->hw->sa_entries) {
+		thr_reached = mcs_reg_read(mcs,
+					   MCSX_CPM_TX_SLAVE_PN_THR_REACHED(sa / 64));
+		pn = mcs_reg_read(mcs, MCSX_CPM_TX_SLAVE_SA_PN_TABLE_MEMX(sa));
+		thr = mcs_reg_read(mcs, MCSX_CPM_TX_SLAVE_PNX_THR_MEM0(sa));
+		seq_printf(filp, "sa%d: expired=%d next_pn=0x%llx pn_thr=0x%llx\n",
+			   sa, !!(thr_reached & BIT_ULL(sa % 64)), pn, thr);
+	}
+
+	mutex_unlock(&mcs->stats_lock);
+	return 0;
+}
+
+RVU_DEBUG_SEQ_FOPS(mcs_tx_sa_status, mcs_tx_sa_status_display, NULL);
+
 static void rvu_dbg_mcs_init(struct rvu *rvu)
 {
 	struct mcs *mcs;
@@ -476,8 +512,11 @@ static void rvu_dbg_mcs_init(struct rvu *rvu)
 		debugfs_create_file("port", 0600, rvu->rvu_dbg.mcs_tx, mcs,
 				    &rvu_dbg_mcs_tx_port_stats_fops);
 
-		if (is_cn20k(rvu->pdev))
+		if (is_cn20k(rvu->pdev)) {
+			debugfs_create_file("sa_status", 0444, rvu->rvu_dbg.mcs_tx, mcs,
+					    &rvu_dbg_mcs_tx_sa_status_fops);
 			rvu_cn20ka_handle_port_mapped_stats(rvu, mcs, MCS_TX);
+		}
 	}
 }
 
