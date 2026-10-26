@@ -19,6 +19,7 @@
 #include "rvu_switch.h"
 #include "cn20k/npc.h"
 #include "cn20k/nix.h"
+#include "rvu_cpt.h"
 
 #define NIX_LSO_ALT_FLAGS_MAX	4
 
@@ -566,6 +567,15 @@ static void nix_interface_deinit(struct rvu *rvu, u16 pcifunc, u8 nixlf)
 
 #define NIX_BPIDS_PER_LMAC	8
 #define NIX_BPIDS_PER_CPT	1
+
+static u16 nix_cpt_bpid_cnt(struct rvu *rvu)
+{
+	if (is_cn20k(rvu->pdev))
+		return CPT_AF_MAX_RXC_QUEUES;
+
+	return NIX_BPIDS_PER_CPT;
+}
+
 static int nix_setup_bpids(struct rvu *rvu, struct nix_hw *hw, int blkaddr)
 {
 	struct nix_bp *bp = &hw->bp;
@@ -579,8 +589,7 @@ static int nix_setup_bpids(struct rvu *rvu, struct nix_hw *hw, int blkaddr)
 	bp->cgx_bpid_cnt = (rvu->hw->cgx_links + rvu->hw->cplt_links) *
 		NIX_BPIDS_PER_LMAC;
 	bp->sdp_bpid_cnt = rvu->hw->sdp_links * FIELD_GET(NIX_CONST_SDP_CHANS, cfg);
-	bp->free_pool_base = bp->cgx_bpid_cnt + bp->sdp_bpid_cnt +
-			     NIX_BPIDS_PER_CPT;
+	bp->free_pool_base = bp->cgx_bpid_cnt + bp->sdp_bpid_cnt + nix_cpt_bpid_cnt(rvu);
 	bp->bpids.max = max_bpids - bp->free_pool_base;
 
 	err = rvu_alloc_bitmap(&bp->bpids);
@@ -643,12 +652,14 @@ void rvu_nix_flr_free_bpids(struct rvu *rvu, u16 pcifunc)
 	mutex_unlock(&rvu->rsrc_lock);
 }
 
-static u16 nix_get_channel(u16 chan, bool cpt_link)
+static u16 nix_get_channel(struct rvu *rvu, u16 chan, bool cpt_link)
 {
-	/* CPT channel for a given link channel is always
-	 * assumed to be BIT(11) set in link channel.
-	 */
-	return cpt_link ? chan | BIT(11) : chan;
+	/* CN20K: CPT queues use channel numbers 0..15 (see cn20k/link.c). */
+	if (!cpt_link || is_cn20k(rvu->pdev))
+		return chan;
+
+	/* CN10K: CPT channel is BIT(11) set in link channel. */
+	return chan | BIT(11);
 }
 
 int rvu_mbox_handler_nix_rx_chan_cfg(struct rvu *rvu,
@@ -663,8 +674,12 @@ int rvu_mbox_handler_nix_rx_chan_cfg(struct rvu *rvu,
 	blkaddr = rvu_get_blkaddr(rvu, BLKTYPE_NIX, req->hdr.pcifunc);
 	chan = pfvf->rx_chan_base + req->chan;
 
-	if (req->type == NIX_INTF_TYPE_CPT)
-		chan = chan | BIT(11);
+	if (req->type == NIX_INTF_TYPE_CPT) {
+		if (is_cn20k(rvu->pdev))
+			chan = rvu_nix_chan_cpt(rvu, req->chan);
+		else
+			chan |= BIT(11);
+	}
 
 	if (req->read) {
 		rsp->val = rvu_read64(rvu, blkaddr,
@@ -798,7 +813,7 @@ static int nix_bp_disable(struct rvu *rvu,
 	}
 
 	for (chan = chan_base; chan < (chan_base + req->chan_cnt); chan++) {
-		chan_v = nix_get_channel(chan, cpt_link);
+		chan_v = nix_get_channel(rvu, chan, cpt_link);
 		cfg = rvu_read64(rvu, blkaddr, NIX_AF_RX_CHANX_CFG(chan_v));
 		rvu_write64(rvu, blkaddr, NIX_AF_RX_CHANX_CFG(chan_v),
 			    cfg & ~BIT_ULL(16));
@@ -875,9 +890,19 @@ static int rvu_nix_get_bpid(struct rvu *rvu, struct nix_bp_cfg_req *req,
 		if (bpid > bp->cgx_bpid_cnt)
 			return NIX_AF_ERR_INVALID_BPID;
 		break;
-	case NIX_INTF_TYPE_CPT:
-		bpid = bp->cgx_bpid_cnt + bp->sdp_bpid_cnt;
+	case NIX_INTF_TYPE_CPT: {
+		u16 cpt_bpid_cnt = nix_cpt_bpid_cnt(rvu);
+		u16 cpt_bpid_base = bp->cgx_bpid_cnt + bp->sdp_bpid_cnt;
+
+		bpid = cpt_bpid_base;
+		if (is_cn20k(rvu->pdev)) {
+			if (req->bpid_per_chan)
+				bpid += chan_id;
+			if (bpid > (cpt_bpid_base + cpt_bpid_cnt))
+				return NIX_AF_ERR_INVALID_BPID;
+		}
 		break;
+	}
 	case NIX_INTF_TYPE_LBK:
 		/* Alloc bpid from the free pool */
 		mutex_lock(&rvu->rsrc_lock);
@@ -947,6 +972,8 @@ static int nix_bp_enable(struct rvu *rvu,
 
 	if (cpt_link) {
 		type = NIX_INTF_TYPE_CPT;
+		if (is_cn20k(rvu->pdev) && req->chan_cnt > CPT_AF_MAX_RXC_QUEUES)
+			return NIX_AF_ERR_INVALID_BPID_REQ;
 		cfg = rvu_read64(rvu, blkaddr, CPT_AF_X2PX_LINK_CFG(0));
 		/* MODE=0 or MODE=1 => CPT looks only channels starting from cpt chan base */
 		cfg = (cfg >> 20) & 0x3;
@@ -962,7 +989,7 @@ static int nix_bp_enable(struct rvu *rvu,
 			return -EINVAL;
 		}
 
-		chan_v = nix_get_channel(chan, cpt_link);
+		chan_v = nix_get_channel(rvu, chan, cpt_link);
 
 		cfg = rvu_read64(rvu, blkaddr, NIX_AF_RX_CHANX_CFG(chan_v));
 		cfg &= ~GENMASK_ULL(10, 0);
