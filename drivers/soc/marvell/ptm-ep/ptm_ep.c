@@ -12,11 +12,15 @@
 #include <linux/module.h>
 #include <linux/spinlock.h>
 #include <linux/io.h>
+#include <linux/pci.h>
+#include <linux/soc/marvell/silicons.h>
 #include <asm/sysreg.h>
 
 #include "ptm_ep.h"
 
 #define PTM_DEBUG	0
+
+#define PCI_DEVID_PTP	0xA09E	/* PTP PCI function, used only for chip ID */
 
 /*
  * PTM/PTP time values reported through the sysfs files.  The register
@@ -31,6 +35,14 @@ static u64 ptp_time;
  * for cn10k, false for cn9xxx, driver will fail to load on anything else.
  */
 static int cn10k;
+
+/*
+ * True for cn20k.  cn20k shares the PEM CSR layout of cn10k (PTM_CTL,
+ * LCL_TIME, MAS_TIME offsets) but has a different PTM config space
+ * layout, PEM config window stride and PEM CSR base.  It is identified
+ * through the PTP PCI device's subsystem ID (is_cn20k()).
+ */
+static int cn20k;
 
 /* sysfs functions/variables */
 struct kobject *ptm_dir;
@@ -213,7 +225,15 @@ static u32 read_pcie_config32(int ep_pem, int cfg_addr)
 	void __iomem *addr;
 	u64 val;
 
-	if (cn10k) {
+	if (cn20k) {
+		addr = ioremap(PEMX_PFX_CSX_PFCFGX_CN20K(ep_pem, 0, cfg_addr), 8);
+		if (addr == NULL) {
+			pr_err("PTM_EP: Failed to ioremap Octeon CSR space\n");
+			return -1U;
+		}
+		val = readl(addr);
+		iounmap(addr);
+	} else if (cn10k) {
 		/* CN10K method */
 		addr  = ioremap(PEMX_PFX_CSX_PFCFGX(ep_pem, 0, cfg_addr), 8);
 		if (addr == NULL) {
@@ -243,10 +263,21 @@ static int __init ptm_ep_init(void)
 {
 	int error;
 	u64 midr_el1;
+	struct pci_dev *pdev;
 
 	midr_el1 = read_sysreg(midr_el1);
 
-	if ((midr_el1 & 0xff00fff0) == 0x4100d490)
+	/* Identify cn20k from the PTP PCI device's subsystem ID */
+	pdev = pci_get_device(PCI_VENDOR_ID_CAVIUM, PCI_DEVID_PTP, NULL);
+	if (pdev) {
+		cn20k = is_cn20k(pdev);
+		pci_dev_put(pdev);
+	}
+
+	if (cn20k) {
+		cn10k = 0;
+		pr_info("PTM_EP: running in cn20k mode\n");
+	} else if ((midr_el1 & 0xff00fff0) == 0x4100d490)
 		cn10k = 1;
 	else if (((midr_el1 >> 24) == 0x43) &&
 		 (((midr_el1 >> 4) & 0xFF) == 0xB1 ||
