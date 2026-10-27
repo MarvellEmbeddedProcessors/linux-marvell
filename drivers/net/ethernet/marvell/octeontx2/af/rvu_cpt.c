@@ -1006,12 +1006,12 @@ static void get_ctx_pc(struct rvu *rvu, struct cpt_sts_rsp *rsp, int blkaddr)
 	rsp->ctx_ffetch_pc = rvu_read64(rvu, blkaddr, CPT_AF_CTX_FFETCH_PC);
 	rsp->ctx_ffetch_lat_pc = rvu_read64(rvu, blkaddr,
 					    CPT_AF_CTX_FFETCH_LATENCY_PC);
-	rsp->ctx_wback_pc = rvu_read64(rvu, blkaddr, CPT_AF_CTX_FFETCH_PC);
+	rsp->ctx_wback_pc = rvu_read64(rvu, blkaddr, CPT_AF_CTX_WBACK_PC);
 	rsp->ctx_wback_lat_pc = rvu_read64(rvu, blkaddr,
-					   CPT_AF_CTX_FFETCH_LATENCY_PC);
-	rsp->ctx_psh_pc = rvu_read64(rvu, blkaddr, CPT_AF_CTX_FFETCH_PC);
+					   CPT_AF_CTX_WBACK_LATENCY_PC);
+	rsp->ctx_psh_pc = rvu_read64(rvu, blkaddr, CPT_AF_CTX_PSH_PC);
 	rsp->ctx_psh_lat_pc = rvu_read64(rvu, blkaddr,
-					 CPT_AF_CTX_FFETCH_LATENCY_PC);
+					 CPT_AF_CTX_PSH_LATENCY_PC);
 	rsp->ctx_err = rvu_read64(rvu, blkaddr, CPT_AF_CTX_ERR);
 	rsp->ctx_enc_id = rvu_read64(rvu, blkaddr, CPT_AF_CTX_ENC_ID);
 	rsp->ctx_flush_timer = rvu_read64(rvu, blkaddr, CPT_AF_CTX_FLUSH_TIMER);
