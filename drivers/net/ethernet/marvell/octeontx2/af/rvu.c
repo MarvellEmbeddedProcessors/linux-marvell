@@ -662,6 +662,8 @@ static void rvu_do_sdp_reset(struct rvu *rvu)
 	}
 }
 
+#define NIX_PCP_STREAMID_CFG	0x23C
+
 static void rvu_reset_all_blocks(struct rvu *rvu)
 {
 	/* Do a HW reset of all RVU blocks */
@@ -682,6 +684,11 @@ static void rvu_reset_all_blocks(struct rvu *rvu)
 	rvu_block_reset(rvu, BLKADDR_REE1, REE_AF_BLK_RST);
 	rvu_do_sdp_reset(rvu);
 	rvu_block_reset(rvu, BLKADDR_ML, ML_AF_BLK_RST);
+
+	/* NIX_AF_BLK_RST clears Stream IDs stored inside the NIX due
+	 * to hardware errata. Hence re-program Stream IDs by poking PCP
+	 */
+	pci_write_config_dword(rvu->pdev, NIX_PCP_STREAMID_CFG, 0);
 }
 
 void rvu_reset_blk_lfcfg(struct rvu *rvu, struct rvu_block *block)
