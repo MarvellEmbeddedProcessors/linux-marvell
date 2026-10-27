@@ -146,7 +146,7 @@ void cn20k_mcs_set_port_cfg(struct mcs *mcs, struct mcs_port_cfg_set_req *req)
 	mcs_reg_write(mcs, MCSX_PEX_TX_SLAVE_PORT_CFGX(req->port_id), val);
 }
 
-void cn20k_mcs_set_bbe_credits(struct mcs *mcs)
+static void cn20k_mcs_set_bbe_credits(struct mcs *mcs)
 {
 	int port;
 
