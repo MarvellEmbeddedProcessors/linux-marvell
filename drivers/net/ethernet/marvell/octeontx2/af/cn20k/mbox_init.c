@@ -428,12 +428,17 @@ int rvu_alloc_cint_qint_mem(struct rvu *rvu, struct rvu_pfvf *pfvf,
 	rvu_write64(rvu, blkaddr, NIX_AF_LFX_QINTS_BASE(nixlf),
 		    (u64)pfvf->nix_qints_ctx->iova);
 
-	rvu_write64(rvu, BLKADDR_NIX0, RVU_AF_BAR2_SEL, RVU_AF_BAR2_PFID);
-	rvu_write64(rvu, BLKADDR_NIX0,
+	mutex_lock(&rvu->alias_lock);
+	rvu_bar2_sel_write64(rvu, blkaddr, RVU_AF_BAR2_SEL,
+			     rvu_afpf_bar2_sel(rvu->pdev));
+	rvu_write64(rvu, blkaddr,
 		    AF_BAR2_ALIASX(0, NIX_GINT_INT_W1S), ALTAF_RDY);
 	/* wait for ack */
-	err = rvu_poll_reg(rvu, BLKADDR_NIX0,
+	err = rvu_poll_reg(rvu, blkaddr,
 			   AF_BAR2_ALIASX(0, NIX_GINT_INT), ALTAF_RDY, true);
+	/* Release the BAR2 alias back to PF0 (default). */
+	rvu_bar2_sel_write64(rvu, blkaddr, RVU_AF_BAR2_SEL, 0x0);
+	mutex_unlock(&rvu->alias_lock);
 	if (err)
 		rvu->altaf_ready = false;
 	else

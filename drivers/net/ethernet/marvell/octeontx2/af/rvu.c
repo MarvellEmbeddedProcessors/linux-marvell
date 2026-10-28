@@ -2858,7 +2858,11 @@ static void rvu_notify_altaf(struct rvu *rvu, u16 pcifunc, u64 op)
 		}
 	}
 
+	mutex_lock(&rvu->alias_lock);
+	rvu_bar2_sel_write64(rvu, BLKADDR_NIX0, RVU_AF_BAR2_SEL,
+			     rvu_afpf_bar2_sel(rvu->pdev));
 	rvu_write64(rvu, BLKADDR_NIX0, AF_BAR2_ALIASX(0, NIX_GINT_INT_W1S), op);
+	mutex_unlock(&rvu->alias_lock);
 	usleep_range(5000, 6000);
 }
 
@@ -2950,16 +2954,19 @@ static void __rvu_mbox_handler(struct rvu_work *mwork, int type, bool poll)
 
 	if (req_hdr->sig && !(is_rvu_otx2(rvu) || is_cn20k(rvu->pdev))) {
 		req_hdr->opt_msg = mw->mbox_wrk[devid].num_msgs;
-		rvu_write64(rvu, BLKADDR_NIX0, RVU_AF_BAR2_SEL,
-			    RVU_AF_BAR2_PFID);
-		if (type == TYPE_AFPF)
+		mutex_lock(&rvu->alias_lock);
+		rvu_bar2_sel_write64(rvu, BLKADDR_NIX0, RVU_AF_BAR2_SEL,
+				     rvu_afpf_bar2_sel(rvu->pdev));
+		if (type == TYPE_AFPF) {
 			rvu_write64(rvu, BLKADDR_NIX0,
 				    AF_BAR2_ALIASX(0, NIX_CINTX_INT_W1S(devid)),
 				    0x1);
-		else
+		} else {
 			rvu_write64(rvu, BLKADDR_NIX0,
 				    AF_BAR2_ALIASX(0, NIX_QINTX_CNT(devid)),
 				    0x1);
+		}
+		mutex_unlock(&rvu->alias_lock);
 		usleep_range(5000, 6000);
 		goto done;
 	}

@@ -87,6 +87,16 @@ static inline int rvu_pcifunc_pf_mask(struct pci_dev *pdev)
 
 #define RVU_AFPF           25
 
+/* RVU_AF_BAR2_SEL value to alias PF25's (RVU_AFPF) BAR2 registers:
+ * alias_ena (BIT(16)) | pf_func. The PF shift differs per family.
+ */
+#define RVU_AF_BAR2_ALIAS_ENA	BIT(16)
+
+static inline u64 rvu_afpf_bar2_sel(struct pci_dev *pdev)
+{
+	return RVU_AF_BAR2_ALIAS_ENA | rvu_make_pcifunc(pdev, RVU_AFPF, 0);
+}
+
 #ifdef CONFIG_DEBUG_FS
 
 struct dump_ctx {
