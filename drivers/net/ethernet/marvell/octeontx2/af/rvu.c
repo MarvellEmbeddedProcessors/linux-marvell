@@ -898,11 +898,12 @@ setup_vfmsix:
 	rvu->msix_base_iova = iova;
 	rvu->msixtr_base_phy = phy_addr;
 
-	if (is_rvu_otx2(rvu) || is_cn20k(rvu->pdev))
+	if (is_rvu_otx2(rvu) || !rvu->fwdata)
 		return 0;
 
 	altaf_intr_data = &rvu->fwdata->altaf_intr_info;
-	if (rvu->fwdata && altaf_intr_data->gint_paddr) {
+	altaf_intr_data->gint_iova_addr = 0;
+	if (altaf_intr_data->gint_paddr) {
 		iova = dma_map_resource(rvu->dev, altaf_intr_data->gint_paddr,
 					PCI_MSIX_ENTRY_SIZE, DMA_BIDIRECTIONAL, 0);
 
@@ -1056,8 +1057,20 @@ fail:
 
 static void rvu_fwdata_exit(struct rvu *rvu)
 {
-	if (rvu->fwdata)
+	struct altaf_intr_notify *altaf_intr_data;
+
+	if (rvu->fwdata) {
+		altaf_intr_data = &rvu->fwdata->altaf_intr_info;
+		if (altaf_intr_data->gint_iova_addr) {
+			dma_unmap_resource(rvu->dev,
+					   altaf_intr_data->gint_iova_addr,
+					   PCI_MSIX_ENTRY_SIZE,
+					   DMA_BIDIRECTIONAL, 0);
+			altaf_intr_data->gint_iova_addr = 0;
+		}
 		iounmap(rvu->fwdata);
+		rvu->fwdata = NULL;
+	}
 }
 
 static int rvu_setup_nix_hw_resource(struct rvu *rvu, int blkaddr)
@@ -2850,6 +2863,9 @@ static void rvu_notify_altaf(struct rvu *rvu, u16 pcifunc, u64 op)
 	int pf, vf;
 
 	if (op == ALTAF_FLR) {
+		if (!rvu->fwdata)
+			return;
+
 		pf = rvu_get_pf(rvu->pdev, pcifunc);
 		set_bit(pf, rvu->fwdata->altaf_intr_info.flr_pf_bmap);
 		if (pcifunc & RVU_PFVF_FUNC_MASK) {
