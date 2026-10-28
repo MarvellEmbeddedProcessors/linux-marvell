@@ -396,14 +396,28 @@ int rvu_alloc_cint_qint_mem(struct rvu *rvu, struct rvu_pfvf *pfvf,
 	int qints, hwctx_size, err;
 	u64 cfg, ctx_cfg;
 
-	if (is_rvu_otx2(rvu) || is_cn20k(rvu->pdev))
+	if (is_rvu_otx2(rvu))
 		return 0;
 
-	/* sanity check */
-	cfg = rvu_read64(rvu, BLKADDR_RVUM, RVU_PRIV_PFX_NIXX_CFG(0) |
-			 (RVU_AFPF << 16));
-	if (!cfg)
-		return 0;
+	/*
+	 * Check that the NIX LF of the reserved OP-TEE PF (PF25) is
+	 * provisioned. CN20K has no RVU_PRIV_PFX_NIXX_CFG, so use the 'ena'
+	 * bit (63) of NIX_PRIV_LFX_CFG, indexed by the LF number.
+	 */
+	if (is_cn20k(rvu->pdev)) {
+		struct rvu_block *block = &rvu->hw->block[blkaddr];
+
+		cfg = rvu_read64(rvu, blkaddr,
+				 block->lfcfg_reg |
+					 ((u64)nixlf << block->lfshift));
+		if (!(cfg & BIT_ULL(63)))
+			return 0;
+	} else {
+		cfg = rvu_read64(rvu, BLKADDR_RVUM, RVU_PRIV_PFX_NIXX_CFG(0) |
+				 (RVU_AFPF << 16));
+		if (!cfg)
+			return 0;
+	}
 
 	ctx_cfg = rvu_read64(rvu, blkaddr, NIX_AF_CONST3);
 	/* Alloc memory for CQINT's HW contexts */
@@ -411,8 +425,11 @@ int rvu_alloc_cint_qint_mem(struct rvu *rvu, struct rvu_pfvf *pfvf,
 	qints = (cfg >> 24) & 0xFFF;
 	hwctx_size = 1UL << ((ctx_cfg >> 24) & 0xF);
 	err = qmem_alloc(rvu->dev, &pfvf->cq_ints_ctx, qints, hwctx_size);
-	if (err)
-		return -ENOMEM;
+	if (err) {
+		qmem_free(rvu->dev, pfvf->cq_ints_ctx);
+		pfvf->cq_ints_ctx = NULL;
+		return err;
+	}
 
 	rvu_write64(rvu, blkaddr, NIX_AF_LFX_CINTS_BASE(nixlf),
 		    (u64)pfvf->cq_ints_ctx->iova);
@@ -423,7 +440,7 @@ int rvu_alloc_cint_qint_mem(struct rvu *rvu, struct rvu_pfvf *pfvf,
 	hwctx_size = 1UL << ((ctx_cfg >> 20) & 0xF);
 	err = qmem_alloc(rvu->dev, &pfvf->nix_qints_ctx, qints, hwctx_size);
 	if (err)
-		return -ENOMEM;
+		goto free_cq_ints;
 
 	rvu_write64(rvu, blkaddr, NIX_AF_LFX_QINTS_BASE(nixlf),
 		    (u64)pfvf->nix_qints_ctx->iova);
@@ -431,6 +448,24 @@ int rvu_alloc_cint_qint_mem(struct rvu *rvu, struct rvu_pfvf *pfvf,
 	mutex_lock(&rvu->alias_lock);
 	rvu_bar2_sel_write64(rvu, blkaddr, RVU_AF_BAR2_SEL,
 			     rvu_afpf_bar2_sel(rvu->pdev));
+	/* CN20K: enable GINT so that ALTAF_RDY/ALTAF_FLR raise the MSI-X
+	 * vector to OP-TEE, and open the CINT[pf]/QINT[afvf] enable gates used
+	 * by the mailbox interrupts forwarded to the firmware.
+	 */
+	if (is_cn20k(rvu->pdev)) {
+		int i;
+
+		rvu_write64(rvu, blkaddr,
+			    AF_BAR2_ALIASX(0, NIX_GINT_INT_ENA_W1S),
+			    ALTAF_RDY | ALTAF_FLR);
+
+		for (i = 0; i < rvu->hw->total_pfs; i++)
+			rvu_write64(rvu, blkaddr,
+				    AF_BAR2_ALIASX(0, NIX_CINTX_ENA_W1S(i)), 0x1);
+		for (i = 0; i < rvu->vfs; i++)
+			rvu_write64(rvu, blkaddr,
+				    AF_BAR2_ALIASX(0, NIX_QINTX_ENA_W1S(i)), 0x1);
+	}
 	rvu_write64(rvu, blkaddr,
 		    AF_BAR2_ALIASX(0, NIX_GINT_INT_W1S), ALTAF_RDY);
 	/* wait for ack */
@@ -439,10 +474,21 @@ int rvu_alloc_cint_qint_mem(struct rvu *rvu, struct rvu_pfvf *pfvf,
 	/* Release the BAR2 alias back to PF0 (default). */
 	rvu_bar2_sel_write64(rvu, blkaddr, RVU_AF_BAR2_SEL, 0x0);
 	mutex_unlock(&rvu->alias_lock);
-	if (err)
+	if (err) {
+		dev_err(rvu->dev,
+			"rvu_alloc_cint_qint_mem: ALTAF_RDY poll TIMED OUT (err=%d) -> altaf_ready = false\n",
+			err);
 		rvu->altaf_ready = false;
-	else
+	} else {
 		rvu->altaf_ready = true;
+	}
 
 	return 0;
+
+free_cq_ints:
+	qmem_free(rvu->dev, pfvf->nix_qints_ctx);
+	pfvf->nix_qints_ctx = NULL;
+	qmem_free(rvu->dev, pfvf->cq_ints_ctx);
+	pfvf->cq_ints_ctx = NULL;
+	return err;
 }

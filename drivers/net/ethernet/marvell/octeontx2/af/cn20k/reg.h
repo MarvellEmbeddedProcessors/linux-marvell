@@ -55,6 +55,8 @@ static inline u64 pf_to_bitoff(u8 pf)
 #define RVU_AF_BAR2_SEL				(0x9000000)
 #define NIX_CINTX_INT_W1S(a)			(0xd30 | (a) << 12)
 #define NIX_QINTX_CNT(a)			(0xc00 | (a) << 12)
+#define NIX_CINTX_ENA_W1S(a)			(0xd40 | (a) << 12)
+#define NIX_QINTX_ENA_W1S(a)			(0xc20 | (a) << 12)
 
 #define RVU_MBOX_AF_VFAF_INT(a)			(0x3000 | (a) << 6)
 #define RVU_MBOX_AF_VFAF_INT_W1S(a)		(0x3008 | (a) << 6)
@@ -95,6 +97,8 @@ static inline u64 pf_to_bitoff(u8 pf)
 
 #define NIX_GINT_INT                           (0x200)
 #define NIX_GINT_INT_W1S                       (0x208)
+/* Enable gate for the NIX_GINT_INT status bits. */
+#define NIX_GINT_INT_ENA_W1S			(0x218)
 #define ALTAF_RDY				BIT_ULL(1)
 
 #define ALTAF_FLR				BIT_ULL(0)

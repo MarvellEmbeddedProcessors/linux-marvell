@@ -696,10 +696,21 @@ void rvu_reset_blk_lfcfg(struct rvu *rvu, struct rvu_block *block)
 {
 	int lf;
 
-	for (lf = 0; lf < block->lf.max; lf++)
+	for (lf = 0; lf < block->lf.max; lf++) {
+		/*
+		 * On CN20K, ATF provisions NIX LF 25 (RVU_AFPF) for the
+		 * reserved OP-TEE PF before Linux boots. Do not reset it:
+		 * rvu_alloc_cint_qint_mem() later checks that this LF is
+		 * still enabled before it signals ALTAF_RDY to OP-TEE.
+		 */
+		if (is_cn20k(rvu->pdev) && block->addr == BLKADDR_NIX0 &&
+		    lf == RVU_AFPF)
+			continue;
+
 		rvu_write64(rvu, block->addr,
 			    block->lfcfg_reg | (lf << block->lfshift),
 			    0x0ULL);
+	}
 }
 
 void rvu_scan_block(struct rvu *rvu, struct rvu_block *block)
@@ -2968,7 +2979,7 @@ static void __rvu_mbox_handler(struct rvu_work *mwork, int type, bool poll)
 
 	offset = mbox->rx_start + ALIGN(sizeof(*req_hdr), MBOX_MSG_ALIGN);
 
-	if (req_hdr->sig && !(is_rvu_otx2(rvu) || is_cn20k(rvu->pdev))) {
+	if (req_hdr->sig && !is_rvu_otx2(rvu)) {
 		req_hdr->opt_msg = mw->mbox_wrk[devid].num_msgs;
 		mutex_lock(&rvu->alias_lock);
 		rvu_bar2_sel_write64(rvu, BLKADDR_NIX0, RVU_AF_BAR2_SEL,
@@ -4499,7 +4510,8 @@ static int rvu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 {
 	struct device *dev = &pdev->dev;
 	struct rvu *rvu;
-	int    err;
+	int altaf_nixlf;
+	int err;
 
 	if (atomic_cmpxchg(&device_bound, 0, 1) != 0) {
 		dev_warn(dev, "Only one af device is supported.\n");
@@ -4619,11 +4631,21 @@ static int rvu_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 	rvu_eblock_init();
 
 	/* Alloc CINT and QINT memory */
-	rvu_alloc_cint_qint_mem(rvu, &rvu->pf[RVU_AFPF], BLKADDR_NIX0,
-				(rvu->hw->block[BLKADDR_NIX0].lf.max));
+	altaf_nixlf = is_cn20k(rvu->pdev) ? RVU_AFPF :
+		      rvu->hw->block[BLKADDR_NIX0].lf.max;
+	err = rvu_alloc_cint_qint_mem(rvu, &rvu->pf[RVU_AFPF], BLKADDR_NIX0,
+				      altaf_nixlf);
+	if (err) {
+		dev_err(dev, "%s: Failed to allocate altaf CINT/QINT memory\n",
+			__func__);
+		goto err_altaf;
+	}
 	return 0;
-err_dl:
+err_altaf:
 	rvu_eblock_exit();
+	rvu_dbg_exit(rvu);
+	rvu_disable_sriov(rvu);
+err_dl:
 	rvu_unregister_dl(rvu);
 err_irq:
 	rvu_unregister_interrupts(rvu);
