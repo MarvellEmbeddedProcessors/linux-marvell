@@ -875,9 +875,7 @@ setup_vfmsix:
 			nvecs = (cfg >> 12) & 0xFF;
 			cfg &= ~0x7FFULL;
 			offset = rvu_alloc_rsrc_contig(&pfvf->msix, nvecs);
-			rvu_write64(rvu, BLKADDR_RVUM,
-				    RVU_PRIV_HWVFX_INT_CFG(hwvf + vf),
-				    cfg | offset);
+			rvu_write64(rvu, BLKADDR_RVUM, reg, cfg | offset);
 		}
 	}
 
