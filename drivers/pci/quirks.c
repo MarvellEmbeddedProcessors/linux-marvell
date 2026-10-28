@@ -6404,3 +6404,114 @@ static void quirk_cavium_xcp0_bar_fixup(struct pci_dev *dev)
 	}
 }
 DECLARE_PCI_FIXUP_FINAL(PCI_VENDOR_ID_CAVIUM, 0xa067, quirk_cavium_xcp0_bar_fixup);
+
+#ifdef CONFIG_ARM64
+/*
+ * CN20K PEM admin (a06c) and PEMRC (c22d) functions cannot expose an EA
+ * capability, and their config-space BARs hold PCP window addresses that the
+ * CPU can't use. Pin the BARs to the real NCB addresses, and put them in the
+ * resource tree (they are outside every host bridge window).
+ */
+#define CN20K_PEM_BAR0_BASE	0xc28000000000ULL
+#define CN20K_PEM_BAR4_BASE	0xc28080000000ULL
+#define CN20K_PEM_BAR_STRIDE	0x100000000ULL
+#define CN20K_PEM_BAR0_SIZE	0x40000000ULL
+#define CN20K_PEM_BAR4_SIZE	0x100000ULL
+
+/*
+ * PCCPF_XXX_SUBID[SSID] (config offset 0x2c, upper half) carries the chip
+ * product code in <15:8> (PCC_PROD_E), programmed by firmware through
+ * PCCPF_XXX_VSEC_SCTL2[SSID].  Same idea as CAVIUM_XCP0_FIX_SOC() above.
+ */
+#define CAVIUM_CN20K_PEM_FIX_SOC(subsys) \
+	((((subsys) >> 8) == 0xc2) || (((subsys) >> 8) == 0xc3)) /* CN20KA, CNF20KA */
+
+#define CN20K_PEMRC_FIRST_DOMAIN	5
+#define CN20K_PEMRC_NUM_PORTS		6
+#define CN20K_PEMRC_BAR0_BASE		0xc70000000000ULL
+#define CN20K_PEMRC_BAR0_SIZE		0x100000ULL
+
+/* Location (domain 0) of the PEM admin function for each PEM instance */
+static const struct { u8 bus, dev; } cn20k_pem_loc[] = {
+	{ 4, 0 }, { 4, 1 }, { 5, 0 }, { 5, 1 }, { 5, 2 }, { 5, 3 },
+};
+
+static int cn20k_pem_index(struct pci_dev *dev)
+{
+	int i;
+
+	if (PCI_FUNC(dev->devfn))
+		return -1;
+	for (i = 0; i < ARRAY_SIZE(cn20k_pem_loc); i++)
+		if (cn20k_pem_loc[i].bus == dev->bus->number &&
+		    cn20k_pem_loc[i].dev == PCI_SLOT(dev->devfn))
+			return i;
+	return -1;
+}
+
+static void cn20k_pci_pin_bar(struct pci_dev *dev, int bar, u64 start, u64 size)
+{
+	struct resource *r = &dev->resource[bar];
+
+	if (!(r->flags & IORESOURCE_MEM))
+		return;
+	if (!(r->start == start && (r->flags & IORESOURCE_PCI_FIXED))) {
+		if (r->parent)
+			release_resource(r);
+		r->start = start;
+		r->end = start + size - 1;
+		r->flags = (r->flags & ~IORESOURCE_UNSET) | IORESOURCE_PCI_FIXED;
+	}
+	if (!r->parent && insert_resource(&iomem_resource, r))
+		pci_warn(dev, "BAR %d %pR: insert_resource failed\n", bar, r);
+}
+
+static void quirk_cavium_cn20k_pem_fixed_bars(struct pci_dev *dev)
+{
+	int idx;
+
+	/* Device 0xa06c is shared with CN10K, only CN20K needs this quirk */
+	if (!CAVIUM_CN20K_PEM_FIX_SOC(dev->subsystem_device))
+		return;
+
+	idx = cn20k_pem_index(dev);
+	if (idx < 0)
+		return;
+
+	cn20k_pci_pin_bar(dev, 0, CN20K_PEM_BAR0_BASE + idx * CN20K_PEM_BAR_STRIDE,
+			  CN20K_PEM_BAR0_SIZE);
+	cn20k_pci_pin_bar(dev, 4, CN20K_PEM_BAR4_BASE + idx * CN20K_PEM_BAR_STRIDE,
+			  CN20K_PEM_BAR4_SIZE);
+}
+DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_CAVIUM, 0xa06c,
+			 quirk_cavium_cn20k_pem_fixed_bars);
+
+static void quirk_cavium_cn20k_pemrc_bar0(struct pci_dev *dev)
+{
+	int port = pci_domain_nr(dev->bus) - CN20K_PEMRC_FIRST_DOMAIN;
+	struct resource *r = &dev->resource[0];
+	u64 start;
+
+	/*
+	 * 0xc22d is the CN20K PEM root port ID (CN10K uses 0xa02d), and the
+	 * PEMRC is always visible, so it must not depend on the PEM admin
+	 * function, which is secure and only visible with hotplug enabled.
+	 */
+	if (dev->devfn || port < 0 || port >= CN20K_PEMRC_NUM_PORTS)
+		return;
+
+	start = CN20K_PEMRC_BAR0_BASE + port * CN20K_PEM_BAR_STRIDE;
+	if (!(r->start == start && (r->flags & IORESOURCE_PCI_FIXED))) {
+		if (r->parent)
+			release_resource(r);
+		r->start = start;
+		r->end = start + CN20K_PEMRC_BAR0_SIZE - 1;
+		r->flags = IORESOURCE_MEM | IORESOURCE_MEM_64 |
+			   IORESOURCE_PCI_FIXED;
+	}
+	if (!r->parent && insert_resource(&iomem_resource, r))
+		pci_warn(dev, "PEMRC BAR0 %pR: insert_resource failed\n", r);
+}
+DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_CAVIUM, 0xc22d,
+			 quirk_cavium_cn20k_pemrc_bar0);
+#endif /* CONFIG_ARM64 */
