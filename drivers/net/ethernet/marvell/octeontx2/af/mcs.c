@@ -1615,6 +1615,13 @@ static int mcs_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 		goto exit;
 	}
 
+	/* Use 48-bit DMA mask for MSI doorbell IOVA when SMMU is enabled */
+	err = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(48));
+	if (err) {
+		dev_err(dev, "Unable to set DMA mask\n");
+		goto exit;
+	}
+
 	mcs->reg_base = pcim_iomap(pdev, PCI_CFG_REG_BAR_NUM, 0);
 	if (!mcs->reg_base) {
 		dev_err(dev, "mcs: Cannot map CSR memory space, aborting\n");
