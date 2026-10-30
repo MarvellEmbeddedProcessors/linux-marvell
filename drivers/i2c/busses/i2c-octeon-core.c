@@ -87,6 +87,31 @@ static bool octeon_i2c_test_iflg(struct octeon_i2c *i2c)
 	return (octeon_i2c_ctl_read(i2c) & TWSI_CTL_IFLG);
 }
 
+/*
+ * Sleep-slice length for waiting on the controller. The controller holds SCL
+ * low until software services an event and SMBus slaves give up after
+ * 25-35 ms, so a lost interrupt must not cost the whole adapter timeout.
+ */
+#define OCTEON_I2C_WAIT_SLICE	max(1UL, msecs_to_jiffies(2))
+
+/*
+ * Like wait_event_timeout(i2c->queue, cond, i2c->adap.timeout), but sleeps in
+ * short slices: wait_event_timeout() re-evaluates @cond (a hardware register
+ * read) when each slice expires, so a lost interrupt delays us by at most one
+ * slice. Returns 0 only if @cond is still false after adap.timeout.
+ */
+#define octeon_i2c_wait_sliced(i2c, cond)				\
+({									\
+	unsigned long __end = jiffies + (i2c)->adap.timeout;		\
+	long __ret;							\
+									\
+	do {								\
+		__ret = wait_event_timeout((i2c)->queue, cond,		\
+					   OCTEON_I2C_WAIT_SLICE);	\
+	} while (!__ret && time_before(jiffies, __end));		\
+	__ret;								\
+})
+
 /**
  * octeon_i2c_wait - wait for the IFLG to be set
  * @i2c: The struct octeon_i2c
@@ -113,9 +138,8 @@ static int octeon_i2c_wait(struct octeon_i2c *i2c)
 
 	if (IS_LS_FREQ(i2c->twsi_freq)) {
 		i2c->int_enable(i2c);
-		time_left = wait_event_timeout(i2c->queue,
-					       octeon_i2c_test_iflg(i2c),
-					       i2c->adap.timeout);
+		time_left = octeon_i2c_wait_sliced(i2c,
+						   octeon_i2c_test_iflg(i2c));
 		i2c->int_disable(i2c);
 	} else {
 		time_left = 1000; /* 1ms */
