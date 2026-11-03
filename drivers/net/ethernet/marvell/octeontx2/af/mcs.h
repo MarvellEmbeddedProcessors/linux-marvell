@@ -171,6 +171,7 @@ struct mcs_ops {
 	void	(*mcs_pab_intr_handler)(struct mcs *mcs, u64 intr, enum mcs_direction dir);
 	void	(*mcs_rx_pn_thresh_reached_handler)(struct mcs *mcs);
 	void	(*mcs_tx_pn_thresh_reached_handler)(struct mcs *mcs);
+	void	(*mcs_tx_pn_wrapped_handler)(struct mcs *mcs);
 };
 
 extern struct pci_driver mcs_driver;
@@ -253,7 +254,7 @@ void cn20k_mcs_pn_threshold_set(struct mcs *mcs, struct mcs_set_pn_threshold *pn
 void cn20k_mcs_assign_ids(struct mcs *mcs);
 void cn20k_mcs_rx_pn_thresh_reached_handler(struct mcs *mcs);
 void cn20k_mcs_tx_pn_thresh_reached_handler(struct mcs *mcs);
-
+void cn20k_mcs_tx_pn_wrapped_handler(struct mcs *mcs);
 /* Stats APIs */
 void mcs_get_sc_stats(struct mcs *mcs, struct mcs_sc_stats *stats, int id, int dir);
 void mcs_get_port_stats(struct mcs *mcs, struct mcs_port_stats *stats, int id, int dir);

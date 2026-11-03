@@ -270,14 +270,34 @@ enum mcs_devtype {
 #define MCSX_BBE_RX_SLAVE_CAL_ENTRY			0x180ull
 #define MCSX_BBE_RX_SLAVE_CAL_LEN			0x188ull
 #define MCSX_PAB_RX_SLAVE_FIFO_SKID_CFGX(a)		(0x290ull + (a) * 0x40ull)
-#define MCSX_BBE_RX_SLAVE_DFIFO_OVERFLOW_0		0xe20
-#define MCSX_BBE_TX_SLAVE_DFIFO_OVERFLOW_0		0x1298
-#define MCSX_BBE_RX_SLAVE_PLFIFO_OVERFLOW_0		0xe40
-#define MCSX_BBE_TX_SLAVE_PLFIFO_OVERFLOW_0		0x12b8
+#define MCSX_BBE_RX_SLAVE_DFIFO_OVERFLOW_0 ({	\
+	u64 offset;			\
+					\
+	offset = MCS_CHOOSE_OFFSET(0xe20ull, 0xe20ull, 0x6e8ull);	\
+	offset; })
+
+#define MCSX_BBE_TX_SLAVE_DFIFO_OVERFLOW_0 ({	\
+	u64 offset;			\
+					\
+	offset = MCS_CHOOSE_OFFSET(0x1298ull, 0x1298ull, 0x848ull);	\
+	offset; })
+
+#define MCSX_BBE_RX_SLAVE_PLFIFO_OVERFLOW_0 ({	\
+	u64 offset;			\
+					\
+	offset = MCS_CHOOSE_OFFSET(0xe40ull, 0xe40ull, 0x708ull);	\
+	offset; })
+
+#define MCSX_BBE_TX_SLAVE_PLFIFO_OVERFLOW_0 ({	\
+	u64 offset;			\
+					\
+	offset = MCS_CHOOSE_OFFSET(0x12b8ull, 0x12b8ull, 0x868ull);	\
+	offset; })
+
 #define MCSX_BBE_RX_SLAVE_BBE_INT ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0xe00ull, 0x160ull, 0xe00ull);	\
+	offset = MCS_CHOOSE_OFFSET(0xe00ull, 0x160ull, 0x6c0ull);	\
 	offset; })
 
 #define MCSX_BBE_RX_SLAVE_BBE_INT_ENB ({	\
@@ -289,19 +309,19 @@ enum mcs_devtype {
 #define MCSX_BBE_RX_SLAVE_BBE_INT_INTR_RW ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0xe08ull, 0x178ull, 0xe08ull);	\
+	offset = MCS_CHOOSE_OFFSET(0xe08ull, 0x178ull, 0x6d8ull);	\
 	offset; })
 
 #define MCSX_BBE_TX_SLAVE_BBE_INT ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x1278ull, 0x1e0ull, 0x1278ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x1278ull, 0x1e0ull, 0x820ull);	\
 	offset; })
 
 #define MCSX_BBE_TX_SLAVE_BBE_INT_INTR_RW ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x1278ull, 0x1f8ull, 0x1278ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x1278ull, 0x1f8ull, 0x838ull);	\
 	offset; })
 
 #define MCSX_BBE_TX_SLAVE_BBE_INT_ENB ({	\
@@ -313,7 +333,7 @@ enum mcs_devtype {
 #define MCSX_PAB_RX_SLAVE_PAB_INT ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x16f0ull, 0x260ull, 0x16f0ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x16f0ull, 0x260ull, 0x8e8ull);	\
 	offset; })
 
 #define MCSX_PAB_RX_SLAVE_PAB_INT_ENB ({	\
@@ -325,13 +345,13 @@ enum mcs_devtype {
 #define MCSX_PAB_RX_SLAVE_PAB_INT_INTR_RW ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x16f8ull, 0x278ull, 0x16f8ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x16f8ull, 0x278ull, 0x900ull);	\
 	offset; })
 
 #define MCSX_PAB_TX_SLAVE_PAB_INT ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x2908ull, 0x380ull, 0x2908ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x2908ull, 0x380ull, 0xe18ull);	\
 	offset; })
 
 #define MCSX_PAB_TX_SLAVE_PAB_INT_ENB ({	\
@@ -343,7 +363,7 @@ enum mcs_devtype {
 #define MCSX_PAB_TX_SLAVE_PAB_INT_INTR_RW ({	\
 	u64 offset;			\
 					\
-	offset = MCS_CHOOSE_OFFSET(0x16f8ull, 0x398ull, 0x16f8ull);	\
+	offset = MCS_CHOOSE_OFFSET(0x16f8ull, 0x398ull, 0xe30ull);	\
 	offset; })
 
 /* CPM registers */
