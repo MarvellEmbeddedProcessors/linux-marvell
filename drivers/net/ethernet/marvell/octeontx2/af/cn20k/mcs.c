@@ -245,6 +245,33 @@ void cn20k_mcs_tx_pn_thresh_reached_handler(struct mcs *mcs)
 	cn20k_mcs_pn_thresh_reached_handler(mcs, MCS_TX);
 }
 
+void cn20k_mcs_tx_pn_wrapped_handler(struct mcs *mcs)
+{
+	struct mcs_intr_event event = { 0 };
+	struct rsrc_bmap *sc_bmap;
+	u64 val;
+	int sc;
+
+	sc_bmap = &mcs->tx.sc;
+
+	event.mcs_id = mcs->mcs_id;
+	event.intr_mask = MCS_CPM_TX_PACKET_XPN_EQ0_INT;
+
+	for_each_set_bit(sc, sc_bmap->bmap, mcs->hw->sc_entries) {
+		val = mcs_reg_read(mcs, MCSX_CPM_TX_SLAVE_SA_MAP_MEM_0X(sc));
+
+		if ((val >> 19) & 0x1)
+			/* SA_index1 was used and got expired */
+			event.sa_id = (val >> 8) & 0xFF;
+		else
+			/* SA_index0 was used and got expired */
+			event.sa_id = val & 0xFF;
+
+		event.pcifunc = mcs->tx.sa2pf_map[event.sa_id];
+		mcs_add_intr_wq_entry(mcs, &event);
+	}
+}
+
 static struct mcs_ops cn20k_mcs_ops   = {
 	.mcs_set_hw_capabilities	= cn20k_mcs_set_hw_capabilities,
 	.mcs_parser_cfg			= cn20k_mcs_parser_cfg,
@@ -252,10 +279,11 @@ static struct mcs_ops cn20k_mcs_ops   = {
 	.mcs_tx_sa_mem_map_write	= cn20k_mcs_tx_sa_mem_map_write,
 	.mcs_rx_sa_mem_map_write	= cn20k_mcs_rx_sa_mem_map_write,
 	.mcs_flowid_secy_map		= cn20k_mcs_flowid_secy_map,
-	.mcs_bbe_intr_handler		= NULL,
-	.mcs_pab_intr_handler		= NULL,
+	.mcs_bbe_intr_handler		= cn10kb_mcs_bbe_intr_handler,
+	.mcs_pab_intr_handler		= cn10kb_mcs_pab_intr_handler,
 	.mcs_rx_pn_thresh_reached_handler = cn20k_mcs_rx_pn_thresh_reached_handler,
 	.mcs_tx_pn_thresh_reached_handler = cn20k_mcs_tx_pn_thresh_reached_handler,
+	.mcs_tx_pn_wrapped_handler	= cn20k_mcs_tx_pn_wrapped_handler,
 };
 
 struct mcs_ops *cn20ka_get_mac_ops(void)
