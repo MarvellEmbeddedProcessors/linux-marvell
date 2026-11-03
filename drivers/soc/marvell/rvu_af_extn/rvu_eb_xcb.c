@@ -347,7 +347,7 @@ static void xcb_debugfs_init(struct xcb *xcb)
 	struct dentry *dir;
 
 	if (!xcb_debugfs_parent) {
-		cn20k_dir = debugfs_create_dir("cn20k", NULL);
+		cn20k_dir = debugfs_create_dir("cn20k-xcb", NULL);
 		if (!cn20k_dir)
 			return;
 		xcb_debugfs_parent = debugfs_create_dir("xcb", cn20k_dir);
