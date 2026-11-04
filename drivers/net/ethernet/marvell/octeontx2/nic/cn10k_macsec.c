@@ -1308,6 +1308,13 @@ static int cn10k_mdo_del_secy(struct macsec_context *ctx)
 	cn10k_mcs_ena_dis_flowid(pfvf, txsc->hw_flow_id, false, MCS_TX);
 	cn10k_mcs_disable_rxscs(pfvf, ctx->secy, true);
 	cn10k_mcs_delete_txsc(pfvf, txsc);
+	/* Unlink from the SCI hash table before freeing, otherwise the
+	 * stale (freed) node stays chained in the bucket and corrupts
+	 * subsequent insertions/lookups.
+	 */
+	if (cfg->hw_sci_match)
+		rhashtable_remove_fast(&cfg->sci_hash_tbl, &txsc->hash,
+				       sci_hash_params);
 	list_del(&txsc->entry);
 	kfree(txsc);
 
