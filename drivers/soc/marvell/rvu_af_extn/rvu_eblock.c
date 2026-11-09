@@ -392,20 +392,26 @@ EXPORT_SYMBOL(rvu_eblock_register_driver);
 
 void rvu_eblock_unregister_driver(struct rvu_eblock_driver_ops *ops)
 {
-	struct rvu_eb_driver *driver = NULL;
+	struct rvu_eb_driver *driver = NULL, *drv;
 	struct rvu_eb_device *eblock;
 
 	mutex_lock(&eb_bus.lock);
 
+	for_each_eblock_drv(drv) {
+		if (drv->ops == ops) {
+			driver = drv;
+			break;
+		}
+	}
+	if (!driver) {
+		mutex_unlock(&eb_bus.lock);
+		return;
+	}
+
 	/* Detach all eblock instances before we unregister */
 	for_each_eblock_dev(eblock) {
-		if (ops == eblock->driver->ops) {
-			if (!driver)
-				driver = eblock->driver;
-			else
-				WARN_ON(driver != eblock->driver);
+		if (eblock->driver == driver)
 			rvu_eb_device_detach(eblock);
-		}
 	}
 
 	list_del(&driver->node);
