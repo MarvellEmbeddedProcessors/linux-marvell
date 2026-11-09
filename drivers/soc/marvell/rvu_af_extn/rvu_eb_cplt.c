@@ -104,10 +104,64 @@ void pf_bmap_to_cpltlmac(u16 pf2cpltlmac_map, u8 *chiplet_id,
 	*lmac_id = (pf2cpltlmac_map & 0xff);
 }
 
+/* Max BPHY NIX PF slots (16 LMAC + 2 RFOH); actual sends use runtime count */
+#define CPLT_BPHY_NIX_PF_MAX	18
+
+static bool rvu_afpf_mbox_up_ready(struct rvu *rvu, int pf)
+{
+	struct otx2_mbox *mbox = &rvu->afpf_wq_info.mbox_up;
+
+	if (pf < 0 || pf >= mbox->ndevs)
+		return false;
+
+	return mbox->dev[pf].mbase != NULL;
+}
+
+/* True if this RVU PF index is present and safe for AF->PF up mbox */
+static bool cplt_bphy_nix_pf_enumerated(struct rvu *rvu, int pf)
+{
+	u64 cfg;
+
+	if (!rvu_afpf_mbox_up_ready(rvu, pf))
+		return false;
+
+	cfg = rvu_read64(rvu, BLKADDR_RVUM, RVU_PRIV_PFX_CFG(pf));
+	if (!(cfg & BIT_ULL(20)))
+		return false;
+
+	if (!rvu->cplt_rpm)
+		return false;
+
+	if (pf < PF_CPLTMAP_BASE ||
+	    pf >= PF_CPLTMAP_BASE + CPLT_BPHY_NIX_PF_MAX)
+		return false;
+
+	return test_bit(pf, &rvu->cplt_rpm->cplt_pf_notify_bmap);
+}
+
+static int cplt_bphy_nix_pf_enumerated_count(struct rvu *rvu)
+{
+	int pf, count = 0;
+
+	for (pf = PF_CPLTMAP_BASE; pf < PF_CPLTMAP_BASE + CPLT_BPHY_NIX_PF_MAX; pf++) {
+		if (cplt_bphy_nix_pf_enumerated(rvu, pf))
+			count++;
+	}
+	return count;
+}
+
+static bool cplt_pf_port_ready_eligible(struct rvu *rvu, int pf)
+{
+	return cplt_bphy_nix_pf_enumerated(rvu, pf);
+}
+
 /* Notify PFs using CGX message instead of CPLT */
 static void cgx_notify_up_bitmap_info(struct rvu *rvu, int pf, u32 bitmap, int num_chiplets)
 {
 	struct cgx_rpm_bitmap_info_req *msg;
+
+	if (!cplt_pf_port_ready_eligible(rvu, pf))
+		return;
 
 	/* Allocate message via CGX up-message API */
 	msg = otx2_mbox_alloc_msg_cgx_rpm_bitmap_info(rvu, pf);
@@ -133,10 +187,15 @@ int rvu_mbox_handler_cplt_rpm_port_ready(struct rvu *rvu,
 {
 	int num_chiplets = req->num_bphy_chiplets;
 	u32 bitmap = req->valid_interface_bitmap;
-	int bit, rpm_id, lmac_id;
-	unsigned long pf_map;
-	u8 chiplet_id;
+	int enumerated, sent = 0;
 	int pf;
+
+	/* BPHY CPLT port_ready is only sent by the ODP app on CNF20KA */
+	if (!is_cnf20ka(rvu->pdev) || !rvu->cplt_rpm) {
+		dev_warn_once(rvu->dev,
+			      "CPLT port_ready not supported on this device\n");
+		return -EOPNOTSUPP;
+	}
 
 	if (!num_chiplets || !bitmap)
 		return 0;
@@ -149,30 +208,28 @@ int rvu_mbox_handler_cplt_rpm_port_ready(struct rvu *rvu,
 	else
 		bitmap |= BIT(11);
 
-	/* Iterate all bits in the 32-bit bitmap */
-	for (bit = 0; bit < 32; bit++) {
-		if (!(bitmap & (1U << bit)))
+	enumerated = cplt_bphy_nix_pf_enumerated_count(rvu);
+
+	dev_info(rvu->dev,
+		 "AF: CPLT port_ready bitmap=0x%x BPHY NIX PFs enumerated=%d (max %d)\n",
+		 bitmap, enumerated, CPLT_BPHY_NIX_PF_MAX);
+
+	/* One message per enumerated BPHY NIX PF, not per bitmap bit */
+	for (pf = PF_CPLTMAP_BASE; pf < PF_CPLTMAP_BASE + CPLT_BPHY_NIX_PF_MAX;
+	     pf++) {
+		if (!cplt_pf_port_ready_eligible(rvu, pf))
 			continue;
 
-		/* Calculate chiplet/rpm/lmac from bit position */
-		chiplet_id = bit / 16;        // each chiplet has 16 bits
-		rpm_id     = (bit % 16) / 4;  // 4 LMACs per RPM
-		lmac_id    = (bit % 16) % 4;
-
-		pf_map = cpltlmac_to_pfmap(rvu, chiplet_id, rpm_id, lmac_id);
-
-		dev_info(rvu->dev, "AF: BPHY chiplet=%u rpm=%u lmac=%u pf_map=0x%lx\n",
-			 chiplet_id, rpm_id, lmac_id, pf_map);
-
-		/* Notify each PF mapped to this LMAC */
-		for_each_set_bit(pf, &pf_map, 64) {
-			dev_info(rvu->dev,
-				 "AF: notifying PF=%d (via CGX) for "
-				 "chiplet=%u rpm=%u lmac=%u\n",
-				 pf, chiplet_id, rpm_id, lmac_id);
-			cgx_notify_up_bitmap_info(rvu, pf, bitmap, num_chiplets);
-		}
+		dev_info(rvu->dev,
+			 "AF: notifying PF=%d (via CGX) bitmap=0x%x\n",
+			 pf, bitmap);
+		cgx_notify_up_bitmap_info(rvu, pf, bitmap, num_chiplets);
+		sent++;
 	}
+
+	dev_info(rvu->dev,
+		 "AF: CPLT port_ready sent CGX_RPM_BITMAP_INFO to %d PFs\n",
+		 sent);
 
 	return 0;
 }
@@ -214,6 +271,12 @@ static void cplt_notify_up_ptp_info(struct rvu *rvu, int pf, bool enable)
 {
 	struct cgx_ptp_rx_info_msg *msg;
 
+	if (!rvu_afpf_mbox_up_ready(rvu, pf)) {
+		dev_warn(rvu->dev,
+			 "CPLT: skip PTP RX info, PF %d up mbox not ready\n", pf);
+		return;
+	}
+
 	/* Send mbox message to PF */
 	msg = otx2_mbox_alloc_msg_cgx_ptp_rx_info(rvu, pf);
 	if (!msg) {
@@ -243,6 +306,12 @@ int rvu_mbox_handler_cplt_rpm_ptp_rx_info(struct rvu *rvu,
 	pf_map = cpltlmac_to_pfmap(rvu, chiplet_id, rpm_id, lmac_id);
 
 	pf = find_first_bit(&pf_map, 64);
+	if (pf >= 64) {
+		dev_warn(rvu->dev,
+			 "CPLT: no PF mapped for chiplet=%u rpm=%u lmac=%u\n",
+			 chiplet_id, rpm_id, lmac_id);
+		return -ENODEV;
+	}
 
 	cplt_notify_up_ptp_info(rvu, pf, req->ptp_en);
 
@@ -253,6 +322,12 @@ static void cplt_rpm_ptp_en_req(struct rvu *rvu, int pf, u8 chiplet_id,
 				u8 rpm_id, u8 lmac_id)
 {
 	struct cplt_rpm_ptp_en_req *msg;
+
+	if (!rvu_afpf_mbox_up_ready(rvu, pf)) {
+		dev_warn(rvu->dev,
+			 "CPLT: skip PTP enable, PF %d up mbox not ready\n", pf);
+		return;
+	}
 
 	/* Send mbox message to PF 25 */
 	msg = otx2_mbox_alloc_msg_cplt_rpm_ptp_en(rvu, pf);
@@ -432,6 +507,13 @@ static void cplt_notify_pfs(struct cplt_link_event *event, struct rvu *rvu)
 				 "Link status %s\n", event->chiplet_id,
 				 event->rpm_id, event->lmac_id,
 				 linfo->link_up ? "UP" : "DOWN");
+			continue;
+		}
+
+		if (!rvu_afpf_mbox_up_ready(rvu, pfid)) {
+			dev_warn(rvu->dev,
+				 "CPLT: skip link event, PF %d up mbox not ready\n",
+				 pfid);
 			continue;
 		}
 
