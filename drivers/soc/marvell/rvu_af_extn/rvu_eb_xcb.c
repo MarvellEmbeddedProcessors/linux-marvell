@@ -503,7 +503,6 @@ static int xcb_probe(struct pci_dev *pdev, const struct pci_device_id *id)
 
 exit:
 	pci_release_regions(pdev);
-	pci_disable_device(pdev);
 	pci_set_drvdata(pdev, NULL);
 	return err;
 }
@@ -517,7 +516,6 @@ static void xcb_remove(struct pci_dev *pdev)
 		list_del(&xcb->xcb_list);
 	}
 	pci_release_regions(pdev);
-	pci_disable_device(pdev);
 	pci_set_drvdata(pdev, NULL);
 }
 
