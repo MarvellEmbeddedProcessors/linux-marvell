@@ -47,6 +47,8 @@ int cn20k_register_afvf_mbox_intr(struct rvu *rvu, int pf_vec_start)
 	if (!irq_data)
 		return -ENOMEM;
 
+	rvu->ng_rvu->afvf_irq_data = irq_data;
+
 	for (intr_vec = RVU_MBOX_PF_INT_VEC_VFPF_MBOX0; intr_vec <=
 					RVU_MBOX_PF_INT_VEC_VFPF1_MBOX1;
 					intr_vec++, vec++) {
@@ -155,6 +157,8 @@ void cn20k_rvu_enable_mbox_intr(struct rvu *rvu)
 
 void cn20k_rvu_unregister_interrupts(struct rvu *rvu)
 {
+	int intr_vec, vec, pf_vec_start;
+
 	rvu_write64(rvu, BLKADDR_RVUM, RVU_MBOX_AF_PFAF_INT_ENA_W1C(0),
 		    INTR_MASK(rvu->hw->total_pfs) & ~1ULL);
 
@@ -166,6 +170,39 @@ void cn20k_rvu_unregister_interrupts(struct rvu *rvu)
 
 	rvu_write64(rvu, BLKADDR_RVUM, RVU_MBOX_AF_PFAF1_INT_ENA_W1C(1),
 		    INTR_MASK(rvu->hw->total_pfs - 64));
+
+	/* These IRQs use &irq_data[vec] as dev_id, not rvu, so the generic
+	 * free_irq() loop can't free them.
+	 */
+	vec = 0;
+	for (intr_vec = RVU_AF_CN20K_INT_VEC_PFAF_MBOX0; intr_vec <=
+				RVU_AF_CN20K_INT_VEC_PFAF1_MBOX1; intr_vec++,
+				vec++) {
+		if (!rvu->irq_allocated[intr_vec])
+			continue;
+		free_irq(pci_irq_vector(rvu->pdev, intr_vec),
+			 &rvu->ng_rvu->afpf_irq_data[vec]);
+		rvu->irq_allocated[intr_vec] = false;
+	}
+
+	if (!rvu->ng_rvu->afvf_irq_data)
+		return;
+
+	pf_vec_start = rvu_read64(rvu, BLKADDR_RVUM,
+				  RVU_PRIV_PFX_INT_CFG(0)) & 0x3ff;
+
+	vec = 0;
+	for (intr_vec = RVU_MBOX_PF_INT_VEC_VFPF_MBOX0; intr_vec <=
+				RVU_MBOX_PF_INT_VEC_VFPF1_MBOX1; intr_vec++,
+				vec++) {
+		int offset = pf_vec_start + intr_vec;
+
+		if (!rvu->irq_allocated[offset])
+			continue;
+		free_irq(pci_irq_vector(rvu->pdev, offset),
+			 &rvu->ng_rvu->afvf_irq_data[vec]);
+		rvu->irq_allocated[offset] = false;
+	}
 }
 
 int cn20k_register_afpf_mbox_intr(struct rvu *rvu)
@@ -178,6 +215,8 @@ int cn20k_register_afpf_mbox_intr(struct rvu *rvu)
 				sizeof(struct rvu_irq_data), GFP_KERNEL);
 	if (!irq_data)
 		return -ENOMEM;
+
+	rvu->ng_rvu->afpf_irq_data = irq_data;
 
 	for (intr_vec = RVU_AF_CN20K_INT_VEC_PFAF_MBOX0; intr_vec <=
 				RVU_AF_CN20K_INT_VEC_PFAF1_MBOX1; intr_vec++,

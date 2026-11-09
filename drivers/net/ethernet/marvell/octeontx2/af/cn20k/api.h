@@ -14,6 +14,8 @@ struct ng_rvu {
 	struct mbox_ops         *rvu_mbox_ops;
 	struct qmem             *pf_mbox_addr;
 	struct qmem             *vf_mbox_addr;
+	struct rvu_irq_data     *afpf_irq_data;
+	struct rvu_irq_data     *afvf_irq_data;
 };
 
 /* Mbox related APIs */
