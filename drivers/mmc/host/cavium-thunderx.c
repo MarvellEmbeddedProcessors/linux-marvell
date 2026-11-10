@@ -282,7 +282,7 @@ static int thunder_mmc_probe(struct pci_dev *pdev,
 			host->cond_clock_glitch = true;
 		host->max_freq = MHZ_167;
 		break;
-	case PCI_SUBSYS_DEVID_LOKI:
+	case PCI_SUBSYS_DEVID_95XXN:
 		host->max_freq = MHZ_167;
 		break;
 	default:
