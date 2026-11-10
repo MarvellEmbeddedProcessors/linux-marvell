@@ -138,6 +138,18 @@ struct mcs_devlink {
 	struct mcs *mcs;
 };
 
+/* Per interrupt vector context for CN20KA MIL/HIL interrupts */
+struct mcs_intr_ctx {
+	struct mcs	*mcs;
+	u64		int_reg;	/* INT register offset (W1C to clear) */
+	u64		ena_w1c_reg;
+	u64		ena_w1s_reg;
+	u64		ena_mask;	/* valid interrupt bits */
+	u16		vec;
+	bool		registered;
+	char		name[24];
+};
+
 struct mcs {
 	void __iomem		*reg_base;
 	struct pci_dev		*pdev;
@@ -157,6 +169,8 @@ struct mcs {
 	void			*rvu;
 	u16			*tx_sa_active;
 	bool			bypass;
+	struct mcs_intr_ctx	*intr_ctx;	/* CN20KA MIL/HIL interrupts */
+	u16			nr_intr_ctx;
 	struct mcs_devlink	*dl;
 };
 
@@ -267,6 +281,8 @@ int mcs_set_force_clk_en(struct mcs *mcs, bool set);
 
 int mcs_add_intr_wq_entry(struct mcs *mcs, struct mcs_intr_event *event);
 int cn20k_mcs_trigger_hw_init(struct mcs *mcs);
+int cn20k_mcs_register_intrs(struct mcs *mcs);
+void cn20k_mcs_free_intrs(struct mcs *mcs);
 
 /* Devlink APIs */
 int mcs_register_dl(struct mcs *mcs);

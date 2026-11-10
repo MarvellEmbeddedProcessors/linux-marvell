@@ -1054,8 +1054,16 @@ int rvu_mcs_init(struct rvu *rvu)
 		cn20k_mcs_assign_ids(mcs);
 	}
 
-	if (mcs->hw->mcs_devtype == CN20KA_MCS)
+	if (mcs->hw->mcs_devtype == CN20KA_MCS) {
 		rvu_cn20ka_mcs_set_lmac_cnt(rvu);
+
+		/* Register per LMAC interrupts for the active LMACs */
+		for (mcs_id = 0; mcs_id < rvu->mcs_blk_cnt; mcs_id++) {
+			err = cn20k_mcs_register_intrs(mcs_get_pdata(mcs_id));
+			if (err)
+				return err;
+		}
+	}
 
 	if (mcs->hw->mcs_devtype == CNF20KA_MCS)
 		rvu_cnf20ka_mcs_set_lmac_cnt(rvu);

@@ -1131,4 +1131,43 @@ enum mcs_devtype {
 #define MCSX_CPM_TX_SLAVE_PN_THR_REACHED(a)	(0x1dd50 + (a) * 0x8)
 #define MCSX_CPM_RX_SLAVE_SC_TIMER_MEM(a)	(0x1d6d8 + (a) * 0x8)
 #define MCSX_CPM_TX_SLAVE_SC_TIMER_MEM(a)	(0x2a648 + (a) * 0x8)
+
+/* CN20KA MIL/HIL interrupt registers. Offsets are relative to the MCS
+ * block base. Per LMAC registers repeat every 0x800 bytes.
+ */
+#define MCS_CN20K_MAX_LMAC			20
+#define MCS_CN20K_LMAC_INT_STRIDE		0x800
+
+#define MCSX_MIL_RX_GBL_INT			0x80048ull
+#define MCSX_MIL_RX_GBL_INT_ENA_W1C		0x80058ull
+#define MCSX_MIL_RX_GBL_INT_ENA_W1S		0x80060ull
+#define MCSX_HIL_RX_GBL_INT			0x80068ull
+#define MCSX_HIL_RX_GBL_INT_ENA_W1C		0x80078ull
+#define MCSX_HIL_RX_GBL_INT_ENA_W1S		0x80080ull
+#define MCSX_HIL_TX_GBL_INT			0x80088ull
+#define MCSX_HIL_TX_GBL_INT_ENA_W1C		0x80098ull
+#define MCSX_HIL_TX_GBL_INT_ENA_W1S		0x800a0ull
+
+/* Add (lmac * MCS_CN20K_LMAC_INT_STRIDE) to the offsets below */
+#define MCSX_MIL_RX_LMACX_INT			0x90028ull
+#define MCSX_MIL_RX_LMACX_INT_ENA_W1C		0x90038ull
+#define MCSX_MIL_RX_LMACX_INT_ENA_W1S		0x90040ull
+#define MCSX_HIL_RX_LMACX_INT			0x90048ull
+#define MCSX_HIL_RX_LMACX_INT_ENA_W1C		0x90058ull
+#define MCSX_HIL_RX_LMACX_INT_ENA_W1S		0x90060ull
+#define MCSX_MIL_TX_LMACX_INT			0x90068ull
+#define MCSX_MIL_TX_LMACX_INT_ENA_W1C		0x90078ull
+#define MCSX_MIL_TX_LMACX_INT_ENA_W1S		0x90080ull
+#define MCSX_HIL_TX_LMACX_INT			0x90088ull
+#define MCSX_HIL_TX_LMACX_INT_ENA_W1C		0x90098ull
+#define MCSX_HIL_TX_LMACX_INT_ENA_W1S		0x900a0ull
+
+/* MCS_INT_VEC_E, CN20KA */
+#define MCS_CN20K_VEC_MIL_RX_GBL		0x00
+#define MCS_CN20K_VEC_MIL_RX_LMAC(a)		(0x01 + (a))
+#define MCS_CN20K_VEC_MIL_TX_LMAC(a)		(0x15 + (a))
+#define MCS_CN20K_VEC_HIL_RX_GBL		0x29
+#define MCS_CN20K_VEC_HIL_RX_LMAC(a)		(0x2a + (a))
+#define MCS_CN20K_VEC_HIL_TX_GBL		0x3e
+#define MCS_CN20K_VEC_HIL_TX_LMAC(a)		(0x3f + (a))
 #endif

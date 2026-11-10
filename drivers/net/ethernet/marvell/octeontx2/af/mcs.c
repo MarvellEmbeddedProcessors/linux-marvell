@@ -1185,6 +1185,13 @@ static int mcs_register_interrupts(struct mcs *mcs)
 		goto free_irq;
 	}
 
+	/* CN20KA: enable MIL/HIL global and per LMAC interrupts */
+	if (mcs->hw->mcs_devtype == CN20KA_MCS) {
+		ret = cn20k_mcs_register_intrs(mcs);
+		if (ret)
+			goto free_irq;
+	}
+
 	return ret;
 
 free_irq:
@@ -1701,6 +1708,8 @@ static void mcs_remove(struct pci_dev *pdev)
 	/* Set MCS to external bypass */
 	mcs_set_external_bypass(mcs, true);
 	mcs_unregister_dl(mcs);
+	if (mcs->hw->mcs_devtype == CN20KA_MCS)
+		cn20k_mcs_free_intrs(mcs);
 	free_irq(pci_irq_vector(pdev, mcs->hw->ip_vec), mcs);
 	pci_free_irq_vectors(pdev);
 	pci_release_regions(pdev);

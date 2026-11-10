@@ -4,6 +4,9 @@
  * Copyright (C) 2025 Marvell.
  */
 
+#include <linux/interrupt.h>
+#include <linux/pci.h>
+
 #include "mcs.h"
 #include "mcs_reg.h"
 
@@ -325,4 +328,163 @@ static struct mcs_ops cn20k_mcs_ops   = {
 struct mcs_ops *cn20ka_get_mac_ops(void)
 {
 	return &cn20k_mcs_ops;
+}
+
+/* CN20KA MIL/HIL interrupts.
+ *
+ * Besides the IP interrupt, the MIL and HIL blocks have their own MSI-X
+ * vectors, one per global block and one per LMAC. All of them follow the
+ * same INT (W1C) / INT_ENA_W1S / INT_ENA_W1C layout, so a table driven
+ * setup and a single handler is used.
+ */
+struct cn20k_mcs_intr_desc {
+	const char *name;
+	u16 vec_base;		/* MCS_INT_VEC_E base */
+	u8 cnt;			/* 1 for global, MCS_CN20K_MAX_LMAC per LMAC */
+	u64 int_reg;
+	u64 ena_w1c_reg;
+	u64 ena_w1s_reg;
+	u64 mask;		/* valid interrupt bits */
+};
+
+static const struct cn20k_mcs_intr_desc cn20k_mcs_intr_tbl[] = {
+	{ "MIL_RX_GBL", MCS_CN20K_VEC_MIL_RX_GBL, 1,
+	  MCSX_MIL_RX_GBL_INT, MCSX_MIL_RX_GBL_INT_ENA_W1C,
+	  MCSX_MIL_RX_GBL_INT_ENA_W1S, GENMASK_ULL(1, 0) },
+	{ "MIL_RX_LMAC", MCS_CN20K_VEC_MIL_RX_LMAC(0), MCS_CN20K_MAX_LMAC,
+	  MCSX_MIL_RX_LMACX_INT, MCSX_MIL_RX_LMACX_INT_ENA_W1C,
+	  MCSX_MIL_RX_LMACX_INT_ENA_W1S, GENMASK_ULL(10, 0) },
+	{ "MIL_TX_LMAC", MCS_CN20K_VEC_MIL_TX_LMAC(0), MCS_CN20K_MAX_LMAC,
+	  MCSX_MIL_TX_LMACX_INT, MCSX_MIL_TX_LMACX_INT_ENA_W1C,
+	  MCSX_MIL_TX_LMACX_INT_ENA_W1S, GENMASK_ULL(5, 0) },
+	{ "HIL_RX_GBL", MCS_CN20K_VEC_HIL_RX_GBL, 1,
+	  MCSX_HIL_RX_GBL_INT, MCSX_HIL_RX_GBL_INT_ENA_W1C,
+	  MCSX_HIL_RX_GBL_INT_ENA_W1S, GENMASK_ULL(0, 0) },
+	{ "HIL_RX_LMAC", MCS_CN20K_VEC_HIL_RX_LMAC(0), MCS_CN20K_MAX_LMAC,
+	  MCSX_HIL_RX_LMACX_INT, MCSX_HIL_RX_LMACX_INT_ENA_W1C,
+	  MCSX_HIL_RX_LMACX_INT_ENA_W1S, GENMASK_ULL(2, 0) },
+	{ "HIL_TX_GBL", MCS_CN20K_VEC_HIL_TX_GBL, 1,
+	  MCSX_HIL_TX_GBL_INT, MCSX_HIL_TX_GBL_INT_ENA_W1C,
+	  MCSX_HIL_TX_GBL_INT_ENA_W1S, GENMASK_ULL(9, 0) },
+	{ "HIL_TX_LMAC", MCS_CN20K_VEC_HIL_TX_LMAC(0), MCS_CN20K_MAX_LMAC,
+	  MCSX_HIL_TX_LMACX_INT, MCSX_HIL_TX_LMACX_INT_ENA_W1C,
+	  MCSX_HIL_TX_LMACX_INT_ENA_W1S, GENMASK_ULL(4, 0) },
+};
+
+static irqreturn_t cn20k_mcs_intr_handler(int irq, void *data)
+{
+	struct mcs_intr_ctx *ctx = data;
+	struct mcs *mcs = ctx->mcs;
+	u64 intr;
+
+	intr = mcs_reg_read(mcs, ctx->int_reg);
+	if (!(intr & ctx->ena_mask))
+		return IRQ_NONE;
+
+	dev_info_ratelimited(mcs->dev, "%s INTR:0x%llx\n", ctx->name, intr);
+
+	/* Clear the interrupt (W1C) */
+	mcs_reg_write(mcs, ctx->int_reg, intr);
+
+	return IRQ_HANDLED;
+}
+
+void cn20k_mcs_free_intrs(struct mcs *mcs)
+{
+	struct mcs_intr_ctx *ctx;
+	int i;
+
+	for (i = 0; i < mcs->nr_intr_ctx; i++) {
+		ctx = &mcs->intr_ctx[i];
+		if (!ctx->registered)
+			continue;
+		mcs_reg_write(mcs, ctx->ena_w1c_reg, ctx->ena_mask);
+		free_irq(pci_irq_vector(mcs->pdev, ctx->vec), ctx);
+		ctx->registered = false;
+	}
+}
+
+int cn20k_mcs_register_intrs(struct mcs *mcs)
+{
+	const struct cn20k_mcs_intr_desc *desc;
+	struct mcs_intr_ctx *ctx;
+	int i, j, n = 0, ret;
+
+	for (i = 0; i < ARRAY_SIZE(cn20k_mcs_intr_tbl); i++)
+		n += cn20k_mcs_intr_tbl[i].cnt;
+
+	/* This is called twice: at probe, when only the global vectors get
+	 * registered, and again once lmac_bmap is known, for the active LMACs.
+	 */
+	if (!mcs->intr_ctx) {
+		mcs->intr_ctx = devm_kcalloc(mcs->dev, n, sizeof(*mcs->intr_ctx),
+					     GFP_KERNEL);
+		if (!mcs->intr_ctx)
+			return -ENOMEM;
+	}
+	mcs->nr_intr_ctx = n;
+
+	ctx = mcs->intr_ctx;
+	for (i = 0; i < ARRAY_SIZE(cn20k_mcs_intr_tbl); i++) {
+		desc = &cn20k_mcs_intr_tbl[i];
+		for (j = 0; j < desc->cnt; j++, ctx++) {
+			u64 off = j * MCS_CN20K_LMAC_INT_STRIDE;
+
+			ctx->mcs = mcs;
+			ctx->vec = desc->vec_base + j;
+			ctx->ena_mask = desc->mask;
+			/* Global registers are not strided */
+			if (desc->cnt == 1)
+				off = 0;
+			ctx->int_reg = desc->int_reg + off;
+			ctx->ena_w1c_reg = desc->ena_w1c_reg + off;
+			ctx->ena_w1s_reg = desc->ena_w1s_reg + off;
+			if (desc->cnt == 1)
+				snprintf(ctx->name, sizeof(ctx->name),
+					 "MCS%d_%s", mcs->mcs_id, desc->name);
+			else
+				snprintf(ctx->name, sizeof(ctx->name),
+					 "MCS%d_%s%d", mcs->mcs_id,
+					 desc->name, j);
+
+			/* Already registered by an earlier call */
+			if (ctx->registered)
+				continue;
+
+			/* Per LMAC vectors only for the active LMACs */
+			if (desc->cnt > 1 &&
+			    !test_bit(j, &mcs->hw->lmac_bmap))
+				continue;
+
+			if (ctx->vec >= mcs->num_vec) {
+				dev_warn(mcs->dev, "%s vector %d out of range\n",
+					 ctx->name, ctx->vec);
+				continue;
+			}
+
+			ret = request_irq(pci_irq_vector(mcs->pdev, ctx->vec),
+					  cn20k_mcs_intr_handler, 0,
+					  ctx->name, ctx);
+			if (ret) {
+				dev_err(mcs->dev, "%s irq registration failed\n",
+					ctx->name);
+				goto err;
+			}
+			ctx->registered = true;
+		}
+	}
+
+	/* Clear any stale status and enable all the interrupts */
+	for (i = 0; i < mcs->nr_intr_ctx; i++) {
+		ctx = &mcs->intr_ctx[i];
+		if (!ctx->registered)
+			continue;
+		mcs_reg_write(mcs, ctx->int_reg, ctx->ena_mask);
+		mcs_reg_write(mcs, ctx->ena_w1s_reg, ctx->ena_mask);
+	}
+
+	return 0;
+err:
+	cn20k_mcs_free_intrs(mcs);
+	return ret;
 }
