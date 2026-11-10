@@ -4,5 +4,5 @@
 # Copyright (C) 2025 Marvell International Ltd.
 #
 # commit id of base tag for this branch
-a9152eb181adaac576e8ac1ab79989881e0f301b (tag: v6.12.51) Linux 6.12.51
+03bae623ec326c2738198739625832aab0eb120a (tag: v6.12.115) Linux 6.12.115
 
