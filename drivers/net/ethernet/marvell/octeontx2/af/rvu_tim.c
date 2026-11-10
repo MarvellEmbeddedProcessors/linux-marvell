@@ -497,6 +497,11 @@ int rvu_mbox_handler_tim_config_hwwqe(struct rvu *rvu,
 	if (req->flw_ctrl_ena & ~1)
 		return TIM_AF_INVALID_FLW_CTRL_ENA_VALUE;
 
+	/* Periodic needs ENA_DFB=1, read-clear needs ENA_DFB=0: cannot be combined. */
+	reg = rvu_read64(rvu, blkaddr, TIM_AF_RINGX_CTL1(lf));
+	if (!req->hwwqe_ena && req->wqe_rd_clr_ena && (reg & BIT_ULL(45)))
+		return TIM_AF_INVALID_WQE_RD_CLR_VALUE;
+
 	reg = req->hwwqe_ena | (req->wqe_rd_clr_ena << 1) |
 	      (req->grp_ena << 2) | (req->flw_ctrl_ena << 4);
 	reg |= ((u64)req->grp_tmo_cntr & 0xFFFF) << 8 |
@@ -506,9 +511,16 @@ int rvu_mbox_handler_tim_config_hwwqe(struct rvu *rvu,
 	rvu_write64(rvu, blkaddr, TIM_AF_RINGX_CTL3(lf), reg);
 
 	reg = rvu_read64(rvu, blkaddr, TIM_AF_RINGX_CTL1(lf));
-	reg &= ~BIT_ULL(48);
-	reg &= ~BIT_ULL(45);
-	reg &= ~BIT_ULL(43);
+	/* LOCK_EN and ENA_PRD conflict only with HW WQE insertion; ENA_DFB must be 0 for
+	 * both HW WQE insertion and WQE read-clear.
+	 */
+	if (req->hwwqe_ena) {
+		reg &= ~BIT_ULL(48);	/* LOCK_EN */
+		reg &= ~BIT_ULL(45);	/* ENA_PRD */
+	}
+	if (req->hwwqe_ena || req->wqe_rd_clr_ena)
+		reg &= ~BIT_ULL(43);	/* ENA_DFB */
+
 	rvu_write64(rvu, blkaddr, TIM_AF_RINGX_CTL1(lf), reg);
 
 	reg = req->result_offset;
