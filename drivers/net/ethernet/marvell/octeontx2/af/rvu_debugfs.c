@@ -464,6 +464,27 @@ static int rvu_dbg_mcs_tx_sa_status_display(struct seq_file *filp, void *unused)
 
 RVU_DEBUG_SEQ_FOPS(mcs_tx_sa_status, mcs_tx_sa_status_display, NULL);
 
+/* CN20K only: dump the MCS global frame counters */
+static int rvu_dbg_mcs_gbl_frm_cntr_display(struct seq_file *filp, void *unused)
+{
+	struct mcs *mcs = filp->private;
+
+	mutex_lock(&mcs->stats_lock);
+	seq_printf(filp, "MIL_RX_GBL_FRM_CNTR: 0x%llx\n",
+		   mcs_reg_read(mcs, MCSX_MIL_RX_GBL_FRM_CNTR));
+	seq_printf(filp, "MIL_TX_GBL_FRM_CNTR: 0x%llx\n",
+		   mcs_reg_read(mcs, MCSX_MIL_TX_GBL_FRM_CNTR));
+	seq_printf(filp, "HIL_RX_GBL_FRM_CNTR: 0x%llx\n",
+		   mcs_reg_read(mcs, MCSX_HIL_RX_GBL_FRM_CNTR));
+	seq_printf(filp, "HIL_TX_GBL_FRM_CNTR: 0x%llx\n",
+		   mcs_reg_read(mcs, MCSX_HIL_TX_GBL_FRM_CNTR));
+	mutex_unlock(&mcs->stats_lock);
+
+	return 0;
+}
+
+RVU_DEBUG_SEQ_FOPS(mcs_gbl_frm_cntr, mcs_gbl_frm_cntr_display, NULL);
+
 static void rvu_dbg_mcs_init(struct rvu *rvu)
 {
 	struct mcs *mcs;
@@ -516,6 +537,8 @@ static void rvu_dbg_mcs_init(struct rvu *rvu)
 		if (is_cn20k(rvu->pdev)) {
 			debugfs_create_file("sa_status", 0444, rvu->rvu_dbg.mcs_tx, mcs,
 					    &rvu_dbg_mcs_tx_sa_status_fops);
+			debugfs_create_file("gbl_frm_cntr", 0444, rvu->rvu_dbg.mcs, mcs,
+					    &rvu_dbg_mcs_gbl_frm_cntr_fops);
 			rvu_cn20ka_handle_port_mapped_stats(rvu, mcs, MCS_TX);
 		}
 	}

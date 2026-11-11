@@ -1075,6 +1075,7 @@ int rvu_mcs_init(struct rvu *rvu)
 		for (lmac = 0; lmac < mcs->hw->lmac_cnt; lmac++)
 			mcs_set_lmac_mode(mcs, lmac, 0);
 
+		cn20k_mcs_enable_frm_cntrs(mcs);
 		mcs->rvu = rvu;
 
 		/* Allocated memory for PFVF data */

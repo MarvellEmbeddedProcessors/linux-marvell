@@ -1137,6 +1137,12 @@ enum mcs_devtype {
  */
 #define MCS_CN20K_MAX_LMAC			20
 #define MCS_CN20K_LMAC_INT_STRIDE		0x800
+/* Global frame counters, add (lmac * MCS_CN20K_LMAC_INT_STRIDE) */
+#define MCSX_MIL_RX_GBL_FRM_CNTR		0x900d8ull
+#define MCSX_MIL_TX_GBL_FRM_CNTR		0x900e0ull
+#define MCSX_HIL_RX_GBL_FRM_CNTR		0xd0028ull
+#define MCSX_HIL_TX_GBL_FRM_CNTR		0xd0030ull
+#define MCS_GBL_FRM_CNTR_EN			BIT_ULL(0)
 
 #define MCSX_MIL_RX_GBL_INT			0x80048ull
 #define MCSX_MIL_RX_GBL_INT_ENA_W1C		0x80058ull

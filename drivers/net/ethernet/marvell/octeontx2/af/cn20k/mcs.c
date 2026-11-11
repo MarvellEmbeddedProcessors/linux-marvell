@@ -158,6 +158,28 @@ static void cn20k_mcs_set_bbe_credits(struct mcs *mcs)
 	mcs_reg_write(mcs, MCSX_BBE_TX_SLAVE_FIFO_CREDIT_CFG, 0x78);
 }
 
+/* Enable the global frame counters (MIL RX/TX, HIL RX/TX) of every port */
+void cn20k_mcs_enable_frm_cntrs(struct mcs *mcs)
+{
+	static const u64 cntr_off[] = {
+		MCSX_MIL_RX_GBL_FRM_CNTR,
+		MCSX_MIL_TX_GBL_FRM_CNTR,
+		MCSX_HIL_RX_GBL_FRM_CNTR,
+		MCSX_HIL_TX_GBL_FRM_CNTR,
+	};
+	int port, i;
+	u64 off, val;
+
+	for (port = 0; port < mcs->hw->lmac_cnt; port++) {
+		for (i = 0; i < ARRAY_SIZE(cntr_off); i++) {
+			off = cntr_off[i] + port * MCS_CN20K_LMAC_INT_STRIDE;
+			val = mcs_reg_read(mcs, off);
+			val |= MCS_GBL_FRM_CNTR_EN;
+			mcs_reg_write(mcs, off, val);
+		}
+	}
+}
+
 static void cn20k_mcs_parser_cfg(struct mcs *mcs)
 {
 	u64 reg, val;

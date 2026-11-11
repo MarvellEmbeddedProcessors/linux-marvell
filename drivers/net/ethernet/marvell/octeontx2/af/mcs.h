@@ -283,6 +283,7 @@ int mcs_add_intr_wq_entry(struct mcs *mcs, struct mcs_intr_event *event);
 int cn20k_mcs_trigger_hw_init(struct mcs *mcs);
 int cn20k_mcs_register_intrs(struct mcs *mcs);
 void cn20k_mcs_free_intrs(struct mcs *mcs);
+void cn20k_mcs_enable_frm_cntrs(struct mcs *mcs);
 
 /* Devlink APIs */
 int mcs_register_dl(struct mcs *mcs);
