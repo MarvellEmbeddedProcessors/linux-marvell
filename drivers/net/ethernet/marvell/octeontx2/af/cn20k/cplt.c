@@ -82,8 +82,7 @@ bool cnf20ka_assign_nix_link(struct rvu *rvu, int blkaddr, struct rvu_hwinfo *hw
 	    (link <= cplt_lmac_cnt(rvu, 1) + comp_lmacs)) {
 		*cfg |= FIELD_PREP(GENMASK_ULL(31, 30), 0);
 		/* Last link of the chiplet is RFOH, fixed to XCB LMAC 11 */
-		if (rvu->fwdata->csr_rpmx_cmr_num_lmacs[2][0] &&
-		    link == cplt_lmac_cnt(rvu, 1) + comp_lmacs) {
+		if (link == cplt_lmac_cnt(rvu, 1) + comp_lmacs) {
 			*cfg |= FIELD_PREP(GENMASK_ULL(35, 32),
 					   CPLT_RFOH1_LMAC);
 		} else {
