@@ -2337,6 +2337,10 @@ static void rvu_detach_from_slots(struct rvu *rvu, struct rvu_block *block,
 		if (lf < 0) /* This should never happen */
 			continue;
 
+		/* The HWS can be attached next to a PF_FUNC on another core */
+		if (block->addr == BLKADDR_SSOW)
+			rvu_ssow_lf_inv(rvu, lf);
+
 		/* Disable the LF */
 		rvu_write64(rvu, block->addr, block->lfcfg_reg |
 			    (lf << block->lfshift), 0x00ULL);
@@ -3602,9 +3606,6 @@ static void rvu_npa_lf_mapped_sso_lf_teardown(struct rvu *rvu, u16 pcifunc)
 				       regval & 0xF);
 	}
 
-	regval = BIT_ULL(16) | pcifunc;
-	rvu_bar2_sel_write64(rvu, npa_blkaddr, NPA_AF_BAR2_SEL, regval);
-
 	retry = 0;
 	drain_tmo = jiffies + msecs_to_jiffies(SSO_FLUSH_TMO_MAX);
 	for (lf = 0; lf < sso_block->lf.max || retry; lf++) {
@@ -3631,9 +3632,17 @@ static void rvu_npa_lf_mapped_sso_lf_teardown(struct rvu *rvu, u16 pcifunc)
 		}
 
 		regval = rvu_read64(rvu, blkaddr, SSO_AF_HWGRPX_XAQ_AURA(lf));
+		mutex_lock(&rvu->alias_lock);
+		rvu_bar2_sel_write64(rvu, npa_blkaddr, NPA_AF_BAR2_SEL,
+				     BIT_ULL(16) | pcifunc);
 		rvu_sso_deinit_xaq_aura(rvu, blkaddr, npa_blkaddr, regval, lf);
+		rvu_bar2_sel_write64(rvu, npa_blkaddr, NPA_AF_BAR2_SEL, 0);
+		mutex_unlock(&rvu->alias_lock);
 	}
 
+	mutex_lock(&rvu->alias_lock);
+	rvu_bar2_sel_write64(rvu, npa_blkaddr, NPA_AF_BAR2_SEL,
+			     BIT_ULL(16) | pcifunc);
 	for (lf = 0; lf < sso_block->lf.max; lf++) {
 		regval = rvu_read64(rvu, blkaddr, SSO_AF_XAQX_GMCTL(lf));
 		if ((regval & 0xFFFF) != pcifunc)
@@ -3648,6 +3657,8 @@ static void rvu_npa_lf_mapped_sso_lf_teardown(struct rvu *rvu, u16 pcifunc)
 		rvu_sso_xaq_aura_write(rvu, lf, 0);
 		rvu_write64(rvu, blkaddr, SSO_AF_XAQX_GMCTL(lf), 0);
 	}
+	rvu_bar2_sel_write64(rvu, npa_blkaddr, NPA_AF_BAR2_SEL, 0);
+	mutex_unlock(&rvu->alias_lock);
 
 	for (lf = 0; lf < sso_block->lf.max; lf++) {
 		regval = rvu_read64(rvu, blkaddr, SSO_AF_XAQX_GMCTL(lf));
@@ -3665,7 +3676,6 @@ static void rvu_npa_lf_mapped_sso_lf_teardown(struct rvu *rvu, u16 pcifunc)
 		pcifunc_arr[match_cnt] = sso_pcifunc;
 		match_cnt++;
 	}
-	rvu_bar2_sel_write64(rvu, npa_blkaddr, NPA_AF_BAR2_SEL, 0);
 
 	detach.partial = true;
 	detach.sso   = true;
@@ -3711,6 +3721,27 @@ static void rvu_sso_hw_flr(struct rvu *rvu, u16 pcifunc)
 				    SSOW_AF_LF_FLR_ABORT);
 			dev_err(rvu->dev, "HW FLR aborted after timeout.\n");
 		}
+	}
+}
+
+static void rvu_ssow_blklf_finish(struct rvu *rvu, u16 pcifunc)
+{
+	struct rvu_block *block = &rvu->hw->block[BLKADDR_SSOW];
+	int slot, lf, num_lfs;
+
+	if (rvu->altaf_ready)
+		return;
+
+	num_lfs = rvu_get_rsrc_mapcount(rvu_get_pfvf(rvu, pcifunc),
+					block->addr);
+	for (slot = 0; slot < num_lfs; slot++) {
+		lf = rvu_get_lf(rvu, block, pcifunc, slot);
+		if (lf < 0)
+			continue;
+
+		if (rvu_lf_reset(rvu, block, lf))
+			dev_err(rvu->dev, "Failed to reset blkaddr %d LF%d\n",
+				block->addr, lf);
 	}
 }
 
@@ -3780,8 +3811,13 @@ static void rvu_blklf_teardown(struct rvu *rvu, u16 pcifunc, u8 blkaddr)
 			rvu_npa_lf_teardown(rvu, pcifunc, lf);
 		} else if (block->addr == BLKADDR_SSO)
 			rvu_sso_lf_teardown(rvu, pcifunc, lf, slot);
-		else if (block->addr == BLKADDR_SSOW)
+		else if (block->addr == BLKADDR_SSOW) {
+			/* The LF is reset after the SSO queues are drained
+			 * through the HWS, see rvu_ssow_blklf_finish().
+			 */
 			rvu_ssow_lf_teardown(rvu, pcifunc, lf, slot);
+			continue;
+		}
 		else if (block->addr == BLKADDR_TIM)
 			rvu_tim_lf_teardown(rvu, pcifunc, lf, slot);
 		else if ((block->addr == BLKADDR_CPT0) ||
@@ -3850,6 +3886,7 @@ void __rvu_flr_handler(struct rvu *rvu, u16 pcifunc)
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_TIM);
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_SSOW);
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_SSO);
+	rvu_ssow_blklf_finish(rvu, pcifunc);
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_NPA);
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_DPI0);
 	rvu_blklf_teardown(rvu, pcifunc, BLKADDR_DPI1);
