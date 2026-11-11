@@ -609,7 +609,7 @@ static const struct midr_range marvell_erratum_38627_cpus[] = {
 	MIDR_RANGE(MIDR_OCTX2_95XX, 0, 0, 1, 0),
 	/* Marvell OcteonTX 2, 95MM pass 1.0 */
 	MIDR_REV(MIDR_OCTX2_95XXMM, 0, 0),
-	/* Marvell OcteonTX 2, LOKI all passes */
+	/* Marvell OcteonTX 2, 95xxN all passes */
 	MIDR_ALL_VERSIONS(MIDR_OCTX2_95XXN),
 	/* Marvell OcteonTX 2, 96xx pass 1.x - 3.1 */
 	MIDR_RANGE(MIDR_OCTX2_96XX, 0, 0, 2, 1),
