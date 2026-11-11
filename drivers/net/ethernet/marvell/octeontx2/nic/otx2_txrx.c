@@ -1149,7 +1149,11 @@ static bool otx2_validate_network_transport(struct sk_buff *skb)
 	return false;
 }
 
-static bool otx2_ptp_is_sync(struct sk_buff *skb, int *offset, bool *udp_csum_crt)
+/* @offset: PTP header offset for NIX, counts the offloaded outer VLAN
+ * @hdr_off: PTP header offset within skb->data
+ */
+static bool otx2_ptp_is_sync(struct sk_buff *skb, int *offset, int *hdr_off,
+			     bool *udp_csum_crt)
 {
 	struct ethhdr *eth = (struct ethhdr *)(skb->data);
 	u16 nix_offload_hlen = 0, inner_vhlen = 0;
@@ -1172,7 +1176,9 @@ static bool otx2_ptp_is_sync(struct sk_buff *skb, int *offset, bool *udp_csum_cr
 			 * the length
 			 */
 			nix_offload_hlen = VLAN_HLEN;
-			inner_vhlen = VLAN_HLEN;
+			/* Inner tag is in skb->data only for stacked vlan */
+			if (eth_type_vlan(eth->h_proto))
+				inner_vhlen = VLAN_HLEN;
 		} else if (skb->vlan_proto == htons(ETH_P_8021Q)) {
 			nix_offload_hlen = VLAN_HLEN;
 		}
@@ -1196,16 +1202,22 @@ static bool otx2_ptp_is_sync(struct sk_buff *skb, int *offset, bool *udp_csum_cr
 		*offset = nix_offload_hlen + skb_transport_offset(skb) +
 			  sizeof(struct udphdr);
 		udp_hdr_present = true;
-
+		break;
+	default:
+		return false;
 	}
 
-	msgtype = data + *offset;
+	/* Offloaded outer VLAN is not in skb->data */
+	*hdr_off = *offset - nix_offload_hlen;
+	msgtype = data + *hdr_off;
 	/* Check PTP messageId is SYNC or not */
 	is_sync = !(*msgtype & 0xf);
-	if (is_sync)
+	if (is_sync) {
 		*udp_csum_crt = udp_hdr_present;
-	else
+	} else {
 		*offset = 0;
+		*hdr_off = 0;
+	}
 
 	return is_sync;
 }
@@ -1218,16 +1230,17 @@ static void otx2_set_txtstamp(struct otx2_nic *pfvf, struct sk_buff *skb,
 	bool udp_csum_crt = false;
 	unsigned int udphoff;
 	struct timespec64 ts;
-	int ptp_offset = 0;
+	int ptp_offset = 0, ptp_hdr_off = 0;
 	__wsum skb_csum;
 	u64 iova;
 
 	if (unlikely(!skb_shinfo(skb)->gso_size &&
 		     (skb_shinfo(skb)->tx_flags & SKBTX_HW_TSTAMP))) {
 		if (unlikely(pfvf->flags & OTX2_FLAG_PTP_ONESTEP_SYNC &&
-			     otx2_ptp_is_sync(skb, &ptp_offset, &udp_csum_crt))) {
+			     otx2_ptp_is_sync(skb, &ptp_offset, &ptp_hdr_off,
+					      &udp_csum_crt))) {
 			origin_tstamp = (struct ptpv2_tstamp *)
-					((u8 *)skb->data + ptp_offset +
+					((u8 *)skb->data + ptp_hdr_off +
 					 PTP_SYNC_SEC_OFFSET);
 			ts = ns_to_timespec64(pfvf->ptp->tstamp);
 			origin_tstamp->seconds_msb = htons((ts.tv_sec >> 32) & 0xffff);
