@@ -305,33 +305,64 @@ static void rvu_sso_clean_nscheduled(struct rvu *rvu, int lf)
 	}
 }
 
-static inline void rvu_sso_hwsx_inv(struct rvu *rvu, int blkaddr, int lf)
+#define MAX_HWSX_INV_RETRY		10
+#define SSO_AF_HWSX_INV_SAI_INVAL	BIT_ULL(0)
+#define SSO_AF_HWSX_INV_PEND		BIT_ULL(1)
+#define SSO_AF_HWSX_INV_ERR		BIT_ULL(2)
+
+#define MAX_HWSX_INV_ERR_RETRY		3
+
+static int rvu_sso_hwsx_inv(struct rvu *rvu, int blkaddr, int lf)
 {
-#define MAX_HWSX_INV_RETRY 10
-	u8 retry = 0;
+	int attempt, err_cnt = 0;
 	u64 reg;
 
 	usleep_range(100, 200);
-	rvu_write64(rvu, blkaddr, SSO_AF_HWSX_INV(lf), 0x1);
-	while (rvu_poll_reg(rvu, blkaddr, SSO_AF_HWSX_INV(lf), 0x2, true) ==
-	       -EBUSY) {
-		cpu_relax();
-		usleep_range(100, 200);
-		dev_dbg(rvu->dev,
-			"Timeout waiting for HWSX_INV, retrying %d lf %d\n",
-			retry, lf);
+	for (attempt = 0; attempt < MAX_HWSX_INV_RETRY; attempt++) {
+		if (attempt)
+			usleep_range(10, 20);
+		rvu_write64(rvu, blkaddr, SSO_AF_HWSX_INV(lf),
+			    SSO_AF_HWSX_INV_SAI_INVAL);
+
+		/* On CN10KA A1 INVAL_PEND is left set when the invalidate
+		 * response is consumed by a move of the HWS to another core,
+		 * or arrives after the HWS left the GWC. The HWS is no longer
+		 * cached by the core the invalidate was sent to, and a new
+		 * request updates INVAL_PEND and INVAL_ERR again.
+		 */
+		if (rvu_poll_reg(rvu, blkaddr, SSO_AF_HWSX_INV(lf),
+				 SSO_AF_HWSX_INV_PEND, true)) {
+			dev_dbg(rvu->dev,
+				"Timeout waiting for HWSX_INV, retrying %d lf %d\n",
+				attempt, lf);
+			continue;
+		}
+
+		/* INVAL_ERR is set both when the HWS is not cached in any GWC,
+		 * which needs no invalidate, and when the request collided
+		 * with another operation on the HWS or an invalidate or state
+		 * transfer already in progress. Only the latter is transient,
+		 * so retry and treat a persistent INVAL_ERR as not cached.
+		 */
 		reg = rvu_read64(rvu, blkaddr, SSO_AF_HWSX_INV(lf));
-		if (reg & BIT_ULL(2)) {
-			dev_err(rvu->dev, "HWSX_INV failed on the LF %d\n", lf);
-			break;
-		}
-		retry++;
-		if (retry >= MAX_HWSX_INV_RETRY) {
-			dev_err(rvu->dev,
-				"HWSX_INV retry limit reached for LF %d\n", lf);
-			break;
-		}
+		if (!(reg & SSO_AF_HWSX_INV_ERR) ||
+		    ++err_cnt == MAX_HWSX_INV_ERR_RETRY)
+			return 0;
 	}
+
+	dev_err(rvu->dev, "HWSX_INV did not complete on the LF %d\n", lf);
+	return -EBUSY;
+}
+
+void rvu_ssow_lf_inv(struct rvu *rvu, int lf)
+{
+	int blkaddr;
+
+	blkaddr = rvu_get_blkaddr(rvu, BLKTYPE_SSO, 0);
+	if (blkaddr < 0)
+		return;
+
+	rvu_sso_hwsx_inv(rvu, blkaddr, lf);
 }
 
 static void rvu_ssow_clean_prefetch(struct rvu *rvu, u16 pcifunc, int slot)
@@ -506,6 +537,7 @@ int rvu_sso_lf_drain_queues(struct rvu *rvu, u16 pcifunc, int lf, int slot)
 	}
 
 	if (aq_cnt || cq_ds_cnt || ds_cnt) {
+		rvu_sso_hwsx_inv(rvu, blkaddr, ssow_lf);
 		rvu_bar2_sel_write64(rvu, blkaddr, SSO_AF_BAR2_SEL, 0);
 		rvu_bar2_sel_write64(rvu, ssow_blkaddr, SSOW_AF_BAR2_SEL, 0);
 
@@ -636,7 +668,6 @@ int rvu_sso_lf_teardown(struct rvu *rvu, u16 pcifunc, int lf, int slot)
 		rvu_write64(rvu, blkaddr, SSO_AF_ERR2, SSO_AF_ERR2_MASK);
 
 	rvu_write64(rvu, blkaddr, SSO_AF_POISONX(lf / 64), lf % 64);
-	rvu_write64(rvu, blkaddr, SSO_AF_IU_ACCNTX_RST(lf), 0x1);
 
 	rvu_write64(rvu, blkaddr, SSO_AF_ERR0, ~0ULL);
 	/* Re-enable error reporting once we're finished */
@@ -1359,6 +1390,8 @@ int rvu_mbox_handler_sso_lf_alloc(struct rvu *rvu, struct sso_lf_alloc_req *req,
 			goto exit;
 		}
 		pfvf->sso_uniq_ident = uniq_ident;
+		/* The index may still hold the count of its previous owner */
+		rvu_write64(rvu, blkaddr, SSO_AF_IU_ACCNTX_RST(uniq_ident), 0x1);
 	} else {
 		uniq_ident = pfvf->sso_uniq_ident;
 	}
@@ -1509,7 +1542,7 @@ int rvu_mbox_handler_sso_ws_cache_inv(struct rvu *rvu,
 				      struct ssow_lf_inv_req *req,
 				      struct msg_rsp *rsp)
 {
-	int num_lfs, ssowlf, hws, blkaddr;
+	int num_lfs, ssowlf, hws, blkaddr, rc;
 	struct rvu_hwinfo *hw = rvu->hw;
 	u16 pcifunc = req->hdr.pcifunc;
 	struct rvu_block *block;
@@ -1545,7 +1578,9 @@ int rvu_mbox_handler_sso_ws_cache_inv(struct rvu *rvu,
 			return SSOW_AF_ERR_LF_INVALID;
 
 		/* Reset this SSO LF GWS cache */
-		rvu_sso_hwsx_inv(rvu, blkaddr, ssowlf);
+		rc = rvu_sso_hwsx_inv(rvu, blkaddr, ssowlf);
+		if (rc)
+			return rc;
 	}
 
 	return 0;
