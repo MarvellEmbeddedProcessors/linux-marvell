@@ -393,7 +393,7 @@ void cn20k_rvu_enable_afvf_intr(struct rvu *rvu, int vfs)
 int rvu_alloc_cint_qint_mem(struct rvu *rvu, struct rvu_pfvf *pfvf,
 			    int blkaddr, int nixlf)
 {
-	int qints, hwctx_size, err;
+	int cints, qints, hwctx_size, err;
 	u64 cfg, ctx_cfg;
 
 	if (is_rvu_otx2(rvu))
@@ -422,9 +422,9 @@ int rvu_alloc_cint_qint_mem(struct rvu *rvu, struct rvu_pfvf *pfvf,
 	ctx_cfg = rvu_read64(rvu, blkaddr, NIX_AF_CONST3);
 	/* Alloc memory for CQINT's HW contexts */
 	cfg = rvu_read64(rvu, blkaddr, NIX_AF_CONST2);
-	qints = (cfg >> 24) & 0xFFF;
+	cints = (cfg >> 24) & 0xFFF;
 	hwctx_size = 1UL << ((ctx_cfg >> 24) & 0xF);
-	err = qmem_alloc(rvu->dev, &pfvf->cq_ints_ctx, qints, hwctx_size);
+	err = qmem_alloc(rvu->dev, &pfvf->cq_ints_ctx, cints, hwctx_size);
 	if (err) {
 		qmem_free(rvu->dev, pfvf->cq_ints_ctx);
 		pfvf->cq_ints_ctx = NULL;
@@ -459,10 +459,10 @@ int rvu_alloc_cint_qint_mem(struct rvu *rvu, struct rvu_pfvf *pfvf,
 			    AF_BAR2_ALIASX(0, NIX_GINT_INT_ENA_W1S),
 			    ALTAF_RDY | ALTAF_FLR);
 
-		for (i = 0; i < rvu->hw->total_pfs; i++)
+		for (i = 0; i < cints; i++)
 			rvu_write64(rvu, blkaddr,
 				    AF_BAR2_ALIASX(0, NIX_CINTX_ENA_W1S(i)), 0x1);
-		for (i = 0; i < rvu->vfs; i++)
+		for (i = 0; i < qints; i++)
 			rvu_write64(rvu, blkaddr,
 				    AF_BAR2_ALIASX(0, NIX_QINTX_ENA_W1S(i)), 0x1);
 	}
