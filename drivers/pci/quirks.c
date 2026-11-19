@@ -6514,4 +6514,36 @@ static void quirk_cavium_cn20k_pemrc_bar0(struct pci_dev *dev)
 }
 DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_CAVIUM, 0xc22d,
 			 quirk_cavium_cn20k_pemrc_bar0);
+
+/*
+ * Firmware programs the PEM root port revision ID with the chip product code
+ * (PCC_PROD_E, same as the SSID of the PEM admin function): 0xc2 for CN20KA
+ * and 0xc3 for CNF20KA, which share the 0xc22d device ID.  Only CN20KA has the
+ * RTL bug below, so any other value gets no workaround.
+ */
+#define CN20K_PEMRC_REVID_CN20KA	0xc2
+
+/*
+ * The CN20K PEM root port returns UR/all-1s for ECAM config accesses to
+ * device numbers > 0 while PCIERC DEV_CTL2[ARI] is clear,
+ * on every bus below the port rather than only the port's own link bus.
+ * That hides downstream ports at device >= 1 on the internal bus of a PCIe
+ * switch.  Keep the ARI Forwarding bit set, even when the device on the link
+ * bus has no ARI capability.  In that case pci_configure_ari() leaves
+ * ari_enabled clear, so Linux still scans the (non-ARI) device normally,
+ * including functions 1-7.
+ */
+static void quirk_cavium_cn20k_pem_force_ari(struct pci_dev *dev)
+{
+	if (!pci_is_pcie(dev))
+		return;
+
+	/* Only CN20KA has the RTL bug */
+	if (dev->revision != CN20K_PEMRC_REVID_CN20KA)
+		return;
+
+	dev->dev_flags |= PCI_DEV_FLAGS_FORCE_ARI_FWD;
+}
+DECLARE_PCI_FIXUP_HEADER(PCI_VENDOR_ID_CAVIUM, 0xc22d,
+			 quirk_cavium_cn20k_pem_force_ari);
 #endif /* CONFIG_ARM64 */

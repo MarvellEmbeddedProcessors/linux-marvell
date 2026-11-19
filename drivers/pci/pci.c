@@ -3571,6 +3571,15 @@ void pci_configure_ari(struct pci_dev *dev)
 		pcie_capability_set_word(bridge, PCI_EXP_DEVCTL2,
 					 PCI_EXP_DEVCTL2_ARI);
 		bridge->ari_enabled = 1;
+	} else if (bridge->dev_flags & PCI_DEV_FLAGS_FORCE_ARI_FWD) {
+		/*
+		 * Keep the hardware ARI Forwarding bit set (needed by the
+		 * port), but scan the child as a non-ARI device so that
+		 * functions 1-7 are still found.
+		 */
+		pcie_capability_set_word(bridge, PCI_EXP_DEVCTL2,
+					 PCI_EXP_DEVCTL2_ARI);
+		bridge->ari_enabled = 0;
 	} else {
 		pcie_capability_clear_word(bridge, PCI_EXP_DEVCTL2,
 					   PCI_EXP_DEVCTL2_ARI);
