@@ -15,8 +15,6 @@
 #include <linux/errno.h>
 #include <linux/printk.h>
 
-#include <asm/alternative.h>
-
 #include <uapi/linux/psci.h>
 
 static bool em_features_supported;
