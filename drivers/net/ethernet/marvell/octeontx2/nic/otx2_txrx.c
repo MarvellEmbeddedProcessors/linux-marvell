@@ -1554,14 +1554,14 @@ static bool otx2_xdp_rcv_pkt_handler(struct otx2_nic *pfvf,
 				     bool *need_xdp_flush)
 {
 	unsigned char *hard_start;
-	int err, len, offset = 0;
+	int err, len;
 	struct otx2_pool *pool;
 	struct xdp_frame *xdpf;
 	int qidx = cq->cq_idx;
 	struct xdp_buff xdp, *xsk_buff = NULL;
 	struct page *page;
 	void *orig_data;
-	u64 iova, pa;
+	u64 iova, pa, tx_iova;
 	u32 act;
 
 	pool = &pfvf->qset.pool[qidx];
@@ -1589,10 +1589,6 @@ static bool otx2_xdp_rcv_pkt_handler(struct otx2_nic *pfvf,
 	orig_data = xdp.data;
 	act = bpf_prog_run_xdp(prog, &xdp);
 
-	if (orig_data != xdp.data) {
-		offset = orig_data - xdp.data;
-		iova = cqe->sg.seg_addr - offset;
-	}
 	len = xdp.data_end - xdp.data;
 
 handle_xdp_verdict:
@@ -1602,8 +1598,14 @@ handle_xdp_verdict:
 	case XDP_TX:
 		qidx += pfvf->hw.tx_queues;
 		cq->pool_ptrs++;
+		/* seg_addr is the first byte of the packet. iova is
+		 * OTX2_HEAD_ROOM bytes earlier and is only for the page.
+		 */
+		tx_iova = cqe->sg.seg_addr +
+			  ((unsigned char *)xdp.data -
+			   (unsigned char *)orig_data);
 		xdpf = xdp_convert_buff_to_frame(&xdp);
-		return otx2_xdp_sq_append_pkt(pfvf, xdpf, iova,
+		return otx2_xdp_sq_append_pkt(pfvf, xdpf, tx_iova,
 					      len, qidx, OTX2_XDP_TX);
 	case XDP_REDIRECT:
 		if (xsk_buff) {
