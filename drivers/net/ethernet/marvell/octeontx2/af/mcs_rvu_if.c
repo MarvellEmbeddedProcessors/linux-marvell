@@ -1252,6 +1252,7 @@ int rvu_mcs_init(struct rvu *rvu)
 
 		cn20k_mcs_enable_frm_cntrs(mcs);
 		cn20k_mcs_set_bbe_credits(mcs);
+		cn20k_mcs_set_mil_cfg(mcs);
 		mcs->rvu = rvu;
 
 		/* Allocated memory for PFVF data */

@@ -149,6 +149,34 @@ void cn20k_mcs_set_port_cfg(struct mcs *mcs, struct mcs_port_cfg_set_req *req)
 	mcs_reg_write(mcs, MCSX_PEX_TX_SLAVE_PORT_CFGX(req->port_id), val);
 }
 
+void cn20k_mcs_set_mil_cfg(struct mcs *mcs)
+{
+	int port;
+	u64 val;
+
+	val = mcs_reg_read(mcs, MCSX_MIL_GLOBAL);
+	val &= ~MCS_MIL_GLOBAL_PAB_BP_LATENCY;
+	val |= FIELD_PREP(MCS_MIL_GLOBAL_PAB_BP_LATENCY, 0x10);
+	mcs_reg_write(mcs, MCSX_MIL_GLOBAL, val);
+
+	val = mcs_reg_read(mcs, MCSX_MIL_RX_ERR_CFG);
+	val |= MCS_MIL_RX_ERR_CFG_SMALL_PKT_DROP_EN;
+	mcs_reg_write(mcs, MCSX_MIL_RX_ERR_CFG, val);
+
+	val = mcs_reg_read(mcs, MCSX_MIL_RX_BBE_GBL_CRDT);
+	val |= MCS_MIL_RX_BBE_GBL_CRDT_EN;
+	mcs_reg_write(mcs, MCSX_MIL_RX_BBE_GBL_CRDT, val);
+
+	for (port = 0; port < mcs->hw->lmac_cnt; port++) {
+		if (!(BIT_ULL(port) & mcs->hw->lmac_bmap))
+			continue;
+		val = mcs_reg_read(mcs, MCSX_MIL_RX_LMACX_CFG(port));
+		val &= ~MCS_MIL_RX_LMAC_CFG_SMALL_PKT_DROP_THRESH;
+		val |= FIELD_PREP(MCS_MIL_RX_LMAC_CFG_SMALL_PKT_DROP_THRESH, 0x20);
+		mcs_reg_write(mcs, MCSX_MIL_RX_LMACX_CFG(port), val);
+	}
+}
+
 void cn20k_mcs_set_bbe_credits(struct mcs *mcs)
 {
 	int port;
@@ -210,9 +238,6 @@ static void cn20k_mcs_parser_cfg(struct mcs *mcs)
 	/* TX */
 	reg = MCSX_PEX_TX_SLAVE_VLAN_CFGX(1);
 	mcs_reg_write(mcs, reg, val);
-
-	/* BEE credits config */
-	cn20k_mcs_set_bbe_credits(mcs);
 }
 
 static void cn20k_mcs_set_external_bypass(struct mcs *mcs, bool state)

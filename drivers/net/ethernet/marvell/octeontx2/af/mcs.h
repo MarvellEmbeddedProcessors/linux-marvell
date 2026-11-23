@@ -292,6 +292,7 @@ int cn20k_mcs_register_intrs(struct mcs *mcs);
 void cn20k_mcs_free_intrs(struct mcs *mcs);
 void cn20k_mcs_enable_frm_cntrs(struct mcs *mcs);
 void cn20k_mcs_set_bbe_credits(struct mcs *mcs);
+void cn20k_mcs_set_mil_cfg(struct mcs *mcs);
 
 /* Devlink APIs */
 int mcs_register_dl(struct mcs *mcs);
