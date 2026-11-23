@@ -149,12 +149,17 @@ void cn20k_mcs_set_port_cfg(struct mcs *mcs, struct mcs_port_cfg_set_req *req)
 	mcs_reg_write(mcs, MCSX_PEX_TX_SLAVE_PORT_CFGX(req->port_id), val);
 }
 
-static void cn20k_mcs_set_bbe_credits(struct mcs *mcs)
+void cn20k_mcs_set_bbe_credits(struct mcs *mcs)
 {
 	int port;
+	u64 val;
 
-	for (port = 0; port < mcs->hw->lmac_cnt; port++)
+	for (port = 0; port < mcs->hw->lmac_cnt; port++) {
 		mcs_reg_write(mcs, MCSX_BBE_RX_SLAVE_FIFO_CREDIT_CFGX(port), 0xA0);
+		val = mcs_reg_read(mcs, MCSX_MIL_RX_LMACX_CFG(port));
+		val |= FIELD_PREP(GENMASK_ULL(9, 6), 1);
+		mcs_reg_write(mcs, MCSX_MIL_RX_LMACX_CFG(port), val);
+	}
 	mcs_reg_write(mcs, MCSX_BBE_TX_SLAVE_FIFO_CREDIT_CFG, 0x78);
 }
 

@@ -83,6 +83,13 @@
 
 struct mcs_pfvf {
 	u64 intr_mask;	/* Enabled Interrupt mask */
+	/* CN20KA: RVU PF -> RPM -> MCS mapping, valid on the MCS block that
+	 * serves the RPM this PF is mapped to.
+	 */
+	bool mapped;
+	u8 rpm_id;
+	u8 lmac_id;
+	u8 port_id;	/* MCS port */
 };
 
 struct mcs_intr_event {
@@ -284,6 +291,7 @@ int cn20k_mcs_trigger_hw_init(struct mcs *mcs);
 int cn20k_mcs_register_intrs(struct mcs *mcs);
 void cn20k_mcs_free_intrs(struct mcs *mcs);
 void cn20k_mcs_enable_frm_cntrs(struct mcs *mcs);
+void cn20k_mcs_set_bbe_credits(struct mcs *mcs);
 
 /* Devlink APIs */
 int mcs_register_dl(struct mcs *mcs);

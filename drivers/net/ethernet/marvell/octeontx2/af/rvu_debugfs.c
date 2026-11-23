@@ -815,9 +815,35 @@ out:
 
 RVU_DEBUG_FOPS(rsrc_status, rsrc_attach_status, NULL);
 
+/* CN20KA: find the MCS block and port of @pf from the PF -> RPM -> MCS
+ * mapping saved at init. Returns false when the PF is not mapped to any MCS.
+ */
+static bool rvu_dbg_pf_to_mcs(struct rvu *rvu, int pf, int *mcs_id, int *port)
+{
+	struct mcs *mcs;
+	int i;
+
+	if (!rvu->mcs_blk_cnt)
+		return false;
+
+	for (i = 0; i < rvu->mcs_blk_cnt; i++) {
+		mcs = mcs_get_pdata(i);
+		if (!mcs || mcs->hw->mcs_devtype != CN20KA_MCS || !mcs->pf)
+			continue;
+		if (mcs->pf[pf].mapped) {
+			*mcs_id = i;
+			*port = mcs->pf[pf].port_id;
+			return true;
+		}
+	}
+	return false;
+}
+
 static int rvu_dbg_rvu_pf_cgx_map_display(struct seq_file *filp, void *unused)
 {
-	char cgx[10], lmac[10], chan[10];
+	char cgx[10], lmac[10], chan[10], mcs_s[10], mport[10];
+	int mcs_id, mcs_port;
+	bool show_mcs;
 	struct rvu *rvu = filp->private;
 	struct pci_dev *pdev = NULL;
 	struct mac_ops *mac_ops;
@@ -832,8 +858,13 @@ static int rvu_dbg_rvu_pf_cgx_map_display(struct seq_file *filp, void *unused)
 	/* There can be no CGX devices at all */
 	if (!mac_ops)
 		return 0;
-	seq_printf(filp, "PCI dev\t\tRVU PF Func\tNIX block\t%s\tLMAC\tCHAN\n",
+	show_mcs = rvu->mcs_blk_cnt &&
+		   mcs_get_pdata(0)->hw->mcs_devtype == CN20KA_MCS;
+	seq_printf(filp, "PCI dev\t\tRVU PF Func\tNIX block\t%s\tLMAC\tCHAN",
 		   mac_ops->name);
+	if (show_mcs)
+		seq_puts(filp, "\tMCS\tMCS port");
+	seq_puts(filp, "\n");
 
 	/* All the PF devices are on contiguous PCI bus numbers, but the PF0(AF)
 	 * may not start from 1 always. Hence get domain and bus from PCI device.
@@ -863,9 +894,20 @@ static int rvu_dbg_rvu_pf_cgx_map_display(struct seq_file *filp, void *unused)
 		sprintf(lmac, "LMAC%d", lmac_id);
 		sprintf(chan, "%d",
 			rvu_nix_chan_cgx(rvu, cgx_id, lmac_id, 0));
-		seq_printf(filp, "%s\t0x%x\t\tNIX%d\t\t%s\t%s\t%s\n",
+		seq_printf(filp, "%s\t0x%x\t\tNIX%d\t\t%s\t%s\t%s",
 			   dev_name(&pdev->dev), pcifunc, blkid, cgx, lmac,
 			   chan);
+		if (show_mcs) {
+			if (rvu_dbg_pf_to_mcs(rvu, pf, &mcs_id, &mcs_port)) {
+				sprintf(mcs_s, "MCS%d", mcs_id);
+				sprintf(mport, "%d", mcs_port);
+			} else {
+				sprintf(mcs_s, "-");
+				sprintf(mport, "-");
+			}
+			seq_printf(filp, "\t%s\t%s", mcs_s, mport);
+		}
+		seq_puts(filp, "\n");
 
 		pci_dev_put(pdev);
 	}

@@ -33,11 +33,93 @@ static struct _req_type __maybe_unused					\
 MBOX_UP_MCS_MESSAGES
 #undef M
 
+/* CN20KA: MCS0 serves RPM0 and RPM1, MCS1 serves RPM2.
+ * mcs port = (rpm - first_rpm) * lmac_per_cgx + lmac
+ */
+static int rvu_cn20k_rpm_to_mcs_port(struct rvu *rvu, u8 rpm_id, u8 lmac_id,
+				     u8 *mcs_id, u8 *port)
+{
+	u8 id = rpm_id >= 2 ? 1 : 0;
+	u8 first_rpm = id ? 2 : 0;
+	struct mcs *mcs;
+
+	if (id >= rvu->mcs_blk_cnt)
+		return -EINVAL;
+	mcs = mcs_get_pdata(id);
+	if (!mcs)
+		return -EINVAL;
+	*port = (rpm_id - first_rpm) * rvu->hw->lmac_per_cgx + lmac_id;
+	if (*port >= mcs->hw->lmac_cnt)
+		return -EINVAL;
+	*mcs_id = id;
+	return 0;
+}
+
+/* Save the RVU PF -> RPM -> MCS mapping of every RPM mapped PF. */
+static void rvu_cn20k_mcs_map_pfs(struct rvu *rvu)
+{
+	u8 mcs_id, port, cgx, lmac;
+	struct mcs *mcs;
+	int pf;
+
+	for (pf = 0; pf < rvu->hw->total_pfs; pf++) {
+		if (!is_pf_cgxmapped(rvu, pf))
+			continue;
+		rvu_get_cgx_lmac_id(rvu->pf2cgxlmac_map[pf], &cgx, &lmac);
+		if (rvu_cn20k_rpm_to_mcs_port(rvu, cgx, lmac, &mcs_id, &port))
+			continue;
+		mcs = mcs_get_pdata(mcs_id);
+		mcs->pf[pf].mapped = true;
+		mcs->pf[pf].rpm_id = cgx;
+		mcs->pf[pf].lmac_id = lmac;
+		mcs->pf[pf].port_id = port;
+	}
+}
+
+/* Return the MCS block used by the PF of @pcifunc, or -ENOENT when the PF is
+ * not mapped to any MCS block.
+ */
+static int rvu_mcs_get_pf_mcs_id(struct rvu *rvu, u16 pcifunc)
+{
+	int pf = rvu_get_pf(rvu->pdev, pcifunc);
+	struct mcs *mcs;
+	int i;
+
+	for (i = 0; i < rvu->mcs_blk_cnt; i++) {
+		mcs = mcs_get_pdata(i);
+		if (mcs && mcs->pf && mcs->pf[pf].mapped)
+			return i;
+	}
+	return -ENOENT;
+}
+
+/* CN20KA: override the mcs_id of a mailbox request with the MCS block that
+ * serves the sender, using the PF -> RPM -> MCS mapping saved at init.
+ * VFs use the mapping of their parent PF. The mcs_id is left untouched on
+ * for senders without a mapping.
+ */
+static void rvu_mcs_update_id(struct rvu *rvu, u16 pcifunc, u8 *mcs_id)
+{
+	struct mcs *mcs;
+	int id;
+
+	if (!rvu->mcs_blk_cnt)
+		return;
+
+	mcs = mcs_get_pdata(0);
+	if (!mcs || mcs->hw->mcs_devtype != CN20KA_MCS)
+		return;
+
+	id = rvu_mcs_get_pf_mcs_id(rvu, pcifunc);
+	if (id >= 0)
+		*mcs_id = id;
+}
+
 void rvu_mcs_dsa_cfg(struct rvu *rvu, u8 rpm_id, u8 lmac_id, int len, bool ena)
 {
 	struct mcs *mcs;
+	u8 mcs_id, port;
 	u64 cfg;
-	u8 port;
 
 	/* MCS not supported */
 	if (!rvu->mcs_blk_cnt)
@@ -47,7 +129,10 @@ void rvu_mcs_dsa_cfg(struct rvu *rvu, u8 rpm_id, u8 lmac_id, int len, bool ena)
 	if (mcs->hw->mcs_devtype != CN20KA_MCS)
 		return;
 
-	port = (rpm_id * rvu->hw->lmac_per_cgx) + lmac_id;
+	/* RPM2 is served by MCS1, RPM0/1 by MCS0 */
+	if (rvu_cn20k_rpm_to_mcs_port(rvu, rpm_id, lmac_id, &mcs_id, &port))
+		return;
+	mcs = mcs_get_pdata(mcs_id);
 	cfg = mcs_reg_read(mcs, MCSX_PEX_RX_SLAVE_POST_MAC_DA_PARSE_SKIP(port));
 	if (ena)
 		cfg = (len & 0x1f) >> 1;
@@ -99,6 +184,8 @@ int rvu_mbox_handler_mcs_set_sc_timer(struct rvu *rvu, struct mcs_set_sc_timer_r
 	struct mcs *mcs;
 	u64 reg;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -138,9 +225,16 @@ int rvu_mbox_handler_mcs_get_mcs_id(struct rvu *rvu, struct mcs_get_id_req *req,
 		return 0;
 	}
 
-	/* CN20KA_MCS: single MCS block, id is always 0 */
-	if (devtype == CN10KB_MCS || devtype == CN20KA_MCS) {
+	if (devtype == CN10KB_MCS) {
 		rsp->mcs_id = 0;
+		return 0;
+	}
+
+	/* CN20KA_MCS: RPM0/1 PFs use MCS0, RPM2 PFs use MCS1 */
+	if (devtype == CN20KA_MCS) {
+		int id = rvu_mcs_get_pf_mcs_id(rvu, req->hdr.pcifunc);
+
+		rsp->mcs_id = id < 0 ? 0 : id;
 		return 0;
 	}
 
@@ -173,6 +267,8 @@ int rvu_mbox_handler_mcs_set_lmac_mode(struct rvu *rvu,
 				       struct msg_rsp *rsp)
 {
 	struct mcs *mcs;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -283,6 +379,8 @@ int rvu_mbox_handler_mcs_intr_cfg(struct rvu *rvu,
 	struct mcs_pfvf *pfvf;
 	struct mcs *mcs;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -324,6 +422,8 @@ int rvu_mbox_handler_mcs_port_reset(struct rvu *rvu, struct mcs_port_reset_req *
 {
 	struct mcs *mcs;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -340,6 +440,8 @@ int rvu_mbox_handler_mcs_clear_stats(struct rvu *rvu,
 {
 	u16 pcifunc = req->hdr.pcifunc;
 	struct mcs *mcs;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -361,6 +463,8 @@ int rvu_mbox_handler_mcs_get_flowid_stats(struct rvu *rvu,
 					  struct mcs_flowid_stats *rsp)
 {
 	struct mcs *mcs;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -392,6 +496,8 @@ int rvu_mbox_handler_mcs_get_secy_stats(struct rvu *rvu,
 					struct mcs_secy_stats *rsp)
 {	struct mcs *mcs;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -421,6 +527,8 @@ int rvu_mbox_handler_mcs_get_sc_stats(struct rvu *rvu,
 {
 	struct mcs *mcs;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -444,6 +552,8 @@ int rvu_mbox_handler_mcs_get_port_stats(struct rvu *rvu,
 					struct mcs_port_stats *rsp)
 {
 	struct mcs *mcs;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -469,6 +579,8 @@ int rvu_mbox_handler_mcs_set_active_lmac(struct rvu *rvu,
 {
 	struct mcs *mcs;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -485,6 +597,8 @@ int rvu_mbox_handler_mcs_port_cfg_set(struct rvu *rvu, struct mcs_port_cfg_set_r
 				      struct msg_rsp *rsp)
 {
 	struct mcs *mcs;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -504,6 +618,8 @@ int rvu_mbox_handler_mcs_port_cfg_get(struct rvu *rvu, struct mcs_port_cfg_get_r
 {
 	struct mcs *mcs;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -521,6 +637,8 @@ int rvu_mbox_handler_mcs_custom_tag_cfg_get(struct rvu *rvu, struct mcs_custom_t
 					    struct mcs_custom_tag_cfg_get_rsp *rsp)
 {
 	struct mcs *mcs;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -551,6 +669,8 @@ int rvu_mbox_handler_mcs_flowid_ena_entry(struct rvu *rvu,
 {
 	struct mcs *mcs;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -565,6 +685,8 @@ int rvu_mbox_handler_mcs_pn_table_write(struct rvu *rvu,
 {
 	struct mcs *mcs;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -578,6 +700,8 @@ int rvu_mbox_handler_mcs_set_pn_threshold(struct rvu *rvu,
 					  struct msg_rsp *rsp)
 {
 	struct mcs *mcs;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -595,6 +719,8 @@ int rvu_mbox_handler_mcs_rx_sc_sa_map_write(struct rvu *rvu,
 {
 	struct mcs *mcs;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -608,6 +734,8 @@ int rvu_mbox_handler_mcs_tx_sc_sa_map_write(struct rvu *rvu,
 					    struct msg_rsp *rsp)
 {
 	struct mcs *mcs;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -629,6 +757,8 @@ int rvu_mbox_handler_mcs_sa_plcy_write(struct rvu *rvu,
 	struct mcs *mcs;
 	int i;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -646,6 +776,8 @@ int rvu_mbox_handler_mcs_rx_sc_cam_write(struct rvu *rvu,
 {
 	struct mcs *mcs;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -658,6 +790,8 @@ int rvu_mbox_handler_mcs_secy_plcy_write(struct rvu *rvu,
 					 struct mcs_secy_plcy_write_req *req,
 					 struct msg_rsp *rsp)
 {	struct mcs *mcs;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -675,6 +809,8 @@ int rvu_mbox_handler_mcs_flowid_entry_write(struct rvu *rvu,
 {
 	struct secy_mem_map map;
 	struct mcs *mcs;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -704,6 +840,8 @@ int rvu_mbox_handler_mcs_free_resources(struct rvu *rvu,
 	struct mcs_rsrc_map *map;
 	int rc = -EINVAL;
 	struct mcs *mcs;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -754,6 +892,8 @@ int rvu_mbox_handler_mcs_alloc_resources(struct rvu *rvu,
 	struct mcs_rsrc_map *map;
 	int rsrc_id = -EINVAL, i;
 	struct mcs *mcs;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -840,6 +980,8 @@ int rvu_mbox_handler_mcs_alloc_ctrl_pkt_rule(struct rvu *rvu,
 	int rsrc_id;
 	u16 offset;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -897,6 +1039,8 @@ int rvu_mbox_handler_mcs_free_ctrl_pkt_rule(struct rvu *rvu,
 	struct mcs *mcs;
 	int rc;
 
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
+
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
 
@@ -917,6 +1061,8 @@ int rvu_mbox_handler_mcs_ctrl_pkt_rule_write(struct rvu *rvu,
 {
 	struct mcs *mcs;
 	int rc;
+
+	rvu_mcs_update_id(rvu, req->hdr.pcifunc, &req->mcs_id);
 
 	if (req->mcs_id >= rvu->mcs_blk_cnt)
 		return MCS_AF_ERR_INVALID_MCSID;
@@ -942,6 +1088,35 @@ static void rvu_mcs_set_lmac_bmap(struct rvu *rvu)
 		set_bit(port, &lmac_bmap);
 	}
 	mcs->hw->lmac_bmap = lmac_bmap;
+}
+
+/* On CN20KA, MCS0 serves RPM0 and RPM1 (lmac_per_cgx ports each) and
+ * MCS1 serves RPM2. MCS port number = (rpm - first_rpm) * lmac_per_cgx + lmac.
+ * Mark an MCS port active only if the corresponding RPM LMAC is valid.
+ */
+static void rvu_cn20k_mcs_set_lmac_bmap(struct rvu *rvu)
+{
+	struct rvu_hwinfo *hw = rvu->hw;
+	unsigned long lmac_bmap;
+	int mcs_id, port, cgx, lmac, first_cgx;
+	struct mcs *mcs;
+
+	for (mcs_id = 0; mcs_id < rvu->mcs_blk_cnt; mcs_id++) {
+		mcs = mcs_get_pdata(mcs_id);
+		if (!mcs)
+			continue;
+
+		first_cgx = mcs_id ? 2 : 0;
+		lmac_bmap = 0;
+		for (port = 0; port < mcs->hw->lmac_cnt; port++) {
+			cgx = first_cgx + port / hw->lmac_per_cgx;
+			lmac = port % hw->lmac_per_cgx;
+			if (!is_lmac_valid(rvu_cgx_pdata(cgx, rvu), lmac))
+				continue;
+			set_bit(port, &lmac_bmap);
+		}
+		mcs->hw->lmac_bmap = lmac_bmap;
+	}
 }
 
 static void rvu_cn20k_mcs_set_channel(struct rvu *rvu, u16 base)
@@ -982,7 +1157,7 @@ static void rvu_cn20ka_mcs_set_lmac_cnt(struct rvu *rvu)
 	rvu_cn20k_mcs_set_channel(rvu, rvu->hw->cgx_chan_base);
 
 	/* Populate LMAC bitmap based on MCS block setup */
-	rvu_mcs_set_lmac_bmap(rvu);
+	rvu_cn20k_mcs_set_lmac_bmap(rvu);
 }
 
 #define CNF20KA_MCS_ID_WITH_SINGLE_LMAC 4
@@ -1076,6 +1251,7 @@ int rvu_mcs_init(struct rvu *rvu)
 			mcs_set_lmac_mode(mcs, lmac, 0);
 
 		cn20k_mcs_enable_frm_cntrs(mcs);
+		cn20k_mcs_set_bbe_credits(mcs);
 		mcs->rvu = rvu;
 
 		/* Allocated memory for PFVF data */
@@ -1089,6 +1265,9 @@ int rvu_mcs_init(struct rvu *rvu)
 		if (!mcs->vf)
 			return -ENOMEM;
 	}
+
+	if (rvu->mcs_blk_cnt && mcs_get_pdata(0)->hw->mcs_devtype == CN20KA_MCS)
+		rvu_cn20k_mcs_map_pfs(rvu);
 
 	/* Initialize the wq for handling mcs interrupts */
 	INIT_LIST_HEAD(&rvu->mcs_intrq_head);
