@@ -1081,18 +1081,16 @@ static int otx2_bphypf_get_fecparam(struct net_device *netdev,
 				    struct ethtool_fecparam *fecparam)
 {
 	struct otx2_nic *pfvf = netdev_priv(netdev);
+	struct cgx_fw_data *rsp;
 
 	if (pfvf->configured_fec_valid) {
 		otx2_nic_fill_fecparam(pfvf, fecparam);
 		return 0;
 	}
 
-	if (pfvf->linfo.link_up && pfvf->linfo.fec <= OTX2_FEC_RS)
-		fecparam->active_fec = otx2_fec_to_ethtool(pfvf->linfo.fec);
-	else
-		fecparam->active_fec = ETHTOOL_FEC_NONE;
-	fecparam->fec = ETHTOOL_FEC_NONE;
-
+	rsp = otx2_bphypf_get_fwdata(pfvf);
+	otx2_nic_fecparam_unset(pfvf, fecparam, !IS_ERR(rsp),
+				IS_ERR(rsp) ? 0 : rsp->fwdata.supported_fec);
 	return 0;
 }
 

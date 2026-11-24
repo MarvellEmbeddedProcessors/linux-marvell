@@ -718,7 +718,31 @@ static inline void otx2_nic_fill_fecparam(struct otx2_nic *pfvf,
 	if (pfvf->linfo.link_up && pfvf->linfo.fec <= OTX2_FEC_RS)
 		fecparam->active_fec = otx2_fec_to_ethtool(pfvf->linfo.fec);
 	else
-		fecparam->active_fec = configured;
+		fecparam->active_fec = ETHTOOL_FEC_OFF;
+}
+
+/* FEC was not set with --set-fec. ETHTOOL_FEC_NONE means the port has no
+ * FEC support, so use it only when firmware reports supported_fec == 0 on
+ * an up link. Before link-up that field is also 0 on FEC-capable ports.
+ * Otherwise report the single mode in use, or OFF when nothing is running.
+ */
+static inline void otx2_nic_fecparam_unset(struct otx2_nic *pfvf,
+					   struct ethtool_fecparam *fecparam,
+					   bool fw_ok, u64 supported_fec)
+{
+	u32 active = ETHTOOL_FEC_OFF;
+
+	if (pfvf->linfo.link_up && pfvf->linfo.fec <= OTX2_FEC_RS)
+		active = otx2_fec_to_ethtool(pfvf->linfo.fec);
+
+	if (pfvf->linfo.link_up && fw_ok && !supported_fec) {
+		fecparam->fec = ETHTOOL_FEC_NONE;
+		fecparam->active_fec = ETHTOOL_FEC_NONE;
+		return;
+	}
+
+	fecparam->active_fec = active;
+	fecparam->fec = active;
 }
 
 static inline bool is_otx2_lbkvf(struct pci_dev *pdev)
