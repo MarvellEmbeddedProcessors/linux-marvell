@@ -1311,7 +1311,11 @@ static int otx2_tc_add_flow(struct otx2_nic *nic,
 	req->channel = nic->hw.rx_chan_base;
 	req->entry = (u16)entry;
 	req->intf = NIX_INTF_RX;
-	req->vf = nic->pcifunc;
+	/* parse_actions already set dest for mirred. Drop/accept needs
+	 * this nic's pcifunc (representee when called from rvu_rep_setup_tc_cb).
+	 */
+	if (!req->vf)
+		req->vf = nic->pcifunc;
 	req->set_cntr = 1;
 	new_node->entry = req->entry;
 
