@@ -8,6 +8,7 @@
 #ifdef CONFIG_DEBUG_FS
 
 #include <linux/fs.h>
+#include <linux/bitfield.h>
 #include <linux/debugfs.h>
 #include <linux/module.h>
 #include <linux/pci.h>
@@ -464,20 +465,35 @@ static int rvu_dbg_mcs_tx_sa_status_display(struct seq_file *filp, void *unused)
 
 RVU_DEBUG_SEQ_FOPS(mcs_tx_sa_status, mcs_tx_sa_status_display, NULL);
 
-/* CN20K only: dump the MCS global frame counters */
+/* CN20K only: dump the MCS global frame counters of every enabled LMAC */
 static int rvu_dbg_mcs_gbl_frm_cntr_display(struct seq_file *filp, void *unused)
 {
+	static const struct {
+		const char *name;
+		u64 off;
+	} cntrs[] = {
+		{ "MIL_RX", MCSX_MIL_RX_GBL_FRM_CNTR },
+		{ "MIL_TX", MCSX_MIL_TX_GBL_FRM_CNTR },
+		{ "HIL_RX", MCSX_HIL_RX_GBL_FRM_CNTR },
+		{ "HIL_TX", MCSX_HIL_TX_GBL_FRM_CNTR },
+	};
 	struct mcs *mcs = filp->private;
+	int lmac, i;
+	u64 val;
 
 	mutex_lock(&mcs->stats_lock);
-	seq_printf(filp, "MIL_RX_GBL_FRM_CNTR: 0x%llx\n",
-		   mcs_reg_read(mcs, MCSX_MIL_RX_GBL_FRM_CNTR));
-	seq_printf(filp, "MIL_TX_GBL_FRM_CNTR: 0x%llx\n",
-		   mcs_reg_read(mcs, MCSX_MIL_TX_GBL_FRM_CNTR));
-	seq_printf(filp, "HIL_RX_GBL_FRM_CNTR: 0x%llx\n",
-		   mcs_reg_read(mcs, MCSX_HIL_RX_GBL_FRM_CNTR));
-	seq_printf(filp, "HIL_TX_GBL_FRM_CNTR: 0x%llx\n",
-		   mcs_reg_read(mcs, MCSX_HIL_TX_GBL_FRM_CNTR));
+	for_each_set_bit(lmac, &mcs->hw->lmac_bmap, mcs->hw->lmac_cnt) {
+		seq_printf(filp, "LMAC%d:\n", lmac);
+		for (i = 0; i < ARRAY_SIZE(cntrs); i++) {
+			val = mcs_reg_read(mcs, cntrs[i].off +
+					   lmac * MCS_CN20K_LMAC_INT_STRIDE);
+			seq_printf(filp, "  %s_GBL_FRM_CNTR: count=%llu en=%llu ovr=%llu\n",
+				   cntrs[i].name,
+				   FIELD_GET(MCS_GBL_FRM_CNTR_COUNT, val),
+				   FIELD_GET(MCS_GBL_FRM_CNTR_EN, val),
+				   FIELD_GET(MCS_GBL_FRM_CNTR_OVR, val));
+		}
+	}
 	mutex_unlock(&mcs->stats_lock);
 
 	return 0;

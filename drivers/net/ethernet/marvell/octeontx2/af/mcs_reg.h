@@ -1143,6 +1143,8 @@ enum mcs_devtype {
 #define MCSX_HIL_RX_GBL_FRM_CNTR		0xd0028ull
 #define MCSX_HIL_TX_GBL_FRM_CNTR		0xd0030ull
 #define MCS_GBL_FRM_CNTR_EN			BIT_ULL(0)
+#define MCS_GBL_FRM_CNTR_COUNT			GENMASK_ULL(32, 1)
+#define MCS_GBL_FRM_CNTR_OVR			BIT_ULL(33)
 
 #define MCSX_MIL_RX_ERR_CFG			0x80008ull
 #define MCSX_MIL_RX_BBE_GBL_CRDT		0x900d0ull
