@@ -841,7 +841,7 @@ static bool rvu_dbg_pf_to_mcs(struct rvu *rvu, int pf, int *mcs_id, int *port)
 
 static int rvu_dbg_rvu_pf_cgx_map_display(struct seq_file *filp, void *unused)
 {
-	char cgx[10], lmac[10], chan[10], mcs_s[10], mport[10];
+	char cgx[10], lmac[10], chan[10];
 	int mcs_id, mcs_port;
 	bool show_mcs;
 	struct rvu *rvu = filp->private;
@@ -898,14 +898,10 @@ static int rvu_dbg_rvu_pf_cgx_map_display(struct seq_file *filp, void *unused)
 			   dev_name(&pdev->dev), pcifunc, blkid, cgx, lmac,
 			   chan);
 		if (show_mcs) {
-			if (rvu_dbg_pf_to_mcs(rvu, pf, &mcs_id, &mcs_port)) {
-				sprintf(mcs_s, "MCS%d", mcs_id);
-				sprintf(mport, "%d", mcs_port);
-			} else {
-				sprintf(mcs_s, "-");
-				sprintf(mport, "-");
-			}
-			seq_printf(filp, "\t%s\t%s", mcs_s, mport);
+			if (rvu_dbg_pf_to_mcs(rvu, pf, &mcs_id, &mcs_port))
+				seq_printf(filp, "\tMCS%d\t%d", mcs_id, mcs_port);
+			else
+				seq_puts(filp, "\t-\t-");
 		}
 		seq_puts(filp, "\n");
 
