@@ -2183,6 +2183,18 @@ static u32 sdhci_cdns_cqhci_irq(struct sdhci_host *host, u32 intmask)
 	int cmd_err = 0;
 	int data_err = 0;
 
+	/*
+	 * With CQE on, the engine's own CMD46 data phases latch command/transfer
+	 * complete in SRS12.  Do not ack them from software: the engine appears
+	 * to consume these status bits itself, and clearing them while the next
+	 * task's CMD46 is in flight hangs the queue.
+	 */
+	if (host->cqe_on) {
+		intmask &= ~(SDHCI_INT_RESPONSE | SDHCI_INT_DATA_END);
+		if (!intmask)
+			return 0;
+	}
+
 	/* return original intmask to be handled by other handlers if it's not a CQE interrupt */
 	if (!sdhci_cqe_irq(host, intmask, &cmd_err, &data_err))
 		return intmask;
