@@ -32,8 +32,6 @@ enum hmac_minor_op {
 struct cpt_hmac_ctx {
 	u8 key[CPT_HMAC_KEY_SIZE_MAX];
 	u32 key_len;
-	void *cptr;
-	dma_addr_t cptr_dma;
 	u32 digest_size;
 	u8 hash_type;
 	u8 hw_ctx_sz;
@@ -45,7 +43,40 @@ struct cpt_hmac_ctx {
 struct cpt_hmac_req_ctx {
 	u8 digest[HASH_MAX_DIGESTSIZE];
 	struct cpt_hmac_ctx *ctx;
+	/* HW context of this request, 128 byte aligned for the CN10K flush */
+	u8 hw_ctx[CPT_HMAC_CTX_SIZE] __aligned(OTX2_CPT_DMA_MINALIGN);
 };
+
+/* The HW context is mapped for the duration of one operation only */
+static int cpt_hw_ctx_map(struct pci_dev *pdev, struct cpt_hmac_req_ctx *rctx,
+			  struct otx2_cpt_req_info *req_info)
+{
+	dma_addr_t cptr_dma;
+
+	cptr_dma = dma_map_single(&pdev->dev, rctx->hw_ctx, CPT_HMAC_CTX_SIZE,
+				  DMA_BIDIRECTIONAL);
+	if (unlikely(dma_mapping_error(&pdev->dev, cptr_dma))) {
+		dev_err(&pdev->dev, "DMA mapping failed for cptr\n");
+		return -EIO;
+	}
+	req_info->req.cptr = rctx->hw_ctx;
+	if (is_dev_cn10ka_ax(pdev))
+		req_info->req.cptr_dma = cptr_dma | BIT_ULL(60);
+	else
+		req_info->req.cptr_dma = cptr_dma;
+
+	return 0;
+}
+
+static void cpt_hw_ctx_unmap(struct pci_dev *pdev, u64 cptr_dma)
+{
+	cptr_dma &= ~BIT_ULL(60);
+	if (is_dev_cn10ka_ax(pdev))
+		cn10k_cpt_ctx_flush(pdev, cptr_dma, true);
+
+	dma_unmap_single(&pdev->dev, cptr_dma, CPT_HMAC_CTX_SIZE,
+			 DMA_BIDIRECTIONAL);
+}
 
 static void cpt_hash_callback(int status, void *arg1, void *arg2)
 {
@@ -57,7 +88,6 @@ static void cpt_hash_callback(int status, void *arg1, void *arg2)
 	struct cpt_hmac_req_ctx *rctx;
 	struct cpt_hmac_ctx *ctx;
 	struct pci_dev *pdev;
-	u64 cptr_dma;
 	u8 minor_op;
 
 	if (inst_info) {
@@ -65,20 +95,13 @@ static void cpt_hash_callback(int status, void *arg1, void *arg2)
 		req_info = inst_info->req;
 		req = &req_info->req;
 		ahash_req = container_of(areq, struct ahash_request, base);
-		rctx = ahash_request_ctx(ahash_req);
+		rctx = ahash_request_ctx_dma(ahash_req);
 		ctx = rctx->ctx;
-		cptr_dma = (u64)req->cptr_dma & ~(BIT_ULL(60));
 		minor_op = req->opcode.s.minor;
 
-		if (minor_op == HMAC_FINISH) {
-			if (is_dev_cn10ka_ax(pdev))
-				cn10k_cpt_ctx_flush(pdev, cptr_dma, true);
-
-			dma_unmap_single(&pdev->dev, cptr_dma, CPT_HMAC_CTX_SIZE,
-					 DMA_BIDIRECTIONAL);
-			kfree(req->cptr);
-			ctx->cptr = NULL;
-		}
+		/* START, UPDATE and FINISH map the request's HW context */
+		if (minor_op != HMAC_FULL)
+			cpt_hw_ctx_unmap(pdev, req->cptr_dma);
 		if (!status && (minor_op == HMAC_FINISH || minor_op == HMAC_FULL))
 			memcpy(ahash_req->result, rctx->digest, ctx->digest_size);
 
@@ -114,13 +137,6 @@ static inline void create_hash_ctx_hdr(struct otx2_cpt_req_info *req_info, struc
 		req_info->req.param1 = 0;
 		break;
 	}
-	if (minor_op != HMAC_FULL) {
-		req_info->req.cptr = ctx->cptr;
-		if (is_dev_cn10ka_ax(ctx->pdev))
-			req_info->req.cptr_dma = ctx->cptr_dma | BIT_ULL(60);
-		else
-			req_info->req.cptr_dma = ctx->cptr_dma;
-	}
 	req_info->req.param2 = ctx->hash_type << 8;
 	req_info->req.opcode.s.minor = minor_op;
 }
@@ -153,13 +169,6 @@ static inline void create_hmac_ctx_hdr(struct otx2_cpt_req_info *req_info, struc
 		req_info->req.param1 = 0;
 		break;
 	}
-	if (minor_op != HMAC_FULL) {
-		req_info->req.cptr = ctx->cptr;
-		if (is_dev_cn10ka_ax(ctx->pdev))
-			req_info->req.cptr_dma = ctx->cptr_dma | BIT_ULL(60);
-		else
-			req_info->req.cptr_dma = ctx->cptr_dma;
-	}
 	req_info->req.param2 = ctx->hash_type << 8;
 	req_info->req.opcode.s.minor = minor_op;
 }
@@ -188,7 +197,7 @@ static inline void update_input_data(struct ahash_request *req, struct otx2_cpt_
 static inline void update_output_data(struct ahash_request *req, struct otx2_cpt_req_info *req_info)
 {
 	struct cpt_hmac_ctx *ctx = crypto_tfm_ctx(req->base.tfm);
-	struct cpt_hmac_req_ctx *rctx = ahash_request_ctx(req);
+	struct cpt_hmac_req_ctx *rctx = ahash_request_ctx_dma(req);
 
 	req_info->out[0].vptr = rctx->digest;
 	req_info->out[0].size = ctx->digest_size;
@@ -213,7 +222,7 @@ static inline int cpt_hmac_enqueue(struct ahash_request *req, struct otx2_cpt_re
 static int cpt_hmac_sha_init(struct ahash_request *req)
 {
 	struct cpt_hmac_ctx *ctx = crypto_tfm_ctx(req->base.tfm);
-	struct cpt_hmac_req_ctx *rctx = ahash_request_ctx(req);
+	struct cpt_hmac_req_ctx *rctx = ahash_request_ctx_dma(req);
 	struct crypto_ahash *tfm = crypto_ahash_reqtfm(req);
 	struct otx2_cpt_req_info *req_info;
 	struct pci_dev *pdev;
@@ -253,22 +262,13 @@ static int cpt_hmac_sha_init(struct ahash_request *req)
 	default:
 		return -EINVAL;
 	}
-	ctx->cptr = kmalloc(CPT_HMAC_CTX_SIZE, gfp);
-	if (ctx->cptr == NULL)
+	req_info = kzalloc(sizeof(*req_info), gfp);
+	if (!req_info)
 		return -ENOMEM;
 
-	req_info = kzalloc(sizeof(*req_info), gfp);
-	if (req_info == NULL) {
-		ret = -ENOMEM;
-		goto cptr_free;
-	}
-	ctx->cptr_dma = dma_map_single(&pdev->dev, ctx->cptr, CPT_HMAC_CTX_SIZE,
-				       DMA_BIDIRECTIONAL);
-	if (unlikely(dma_mapping_error(&pdev->dev, ctx->cptr_dma))) {
-		dev_err(&pdev->dev, "DMA mapping failed for cptr\n");
-		ret = -EIO;
+	ret = cpt_hw_ctx_map(pdev, rctx, req_info);
+	if (ret)
 		goto req_info_free;
-	}
 	rctx->ctx = ctx;
 
 	if (ctx->hmac) {
@@ -284,32 +284,33 @@ static int cpt_hmac_sha_init(struct ahash_request *req)
 		if (unlikely(dma_mapping_error(&pdev->dev, dptr_dma))) {
 			dev_err(&pdev->dev, "DMA mapping failed for dptr\n");
 			ret = -EIO;
-			goto req_info_free;
+			goto ctx_unmap;
 		}
 		req_info->req.dptr_dma = dptr_dma;
 	}
 
 	if (is_dev_cn10ka_ax(pdev)) {
-		cn10k_cpt_hw_ctx_set(ctx->cptr, CPT_HMAC_CTX_SIZE >> 7);
+		cn10k_cpt_hw_ctx_set((union cn10k_cpt_hw_ctx *)rctx->hw_ctx,
+				     CPT_HMAC_CTX_SIZE >> 7);
 		ctx->hw_ctx_sz = CPT_HW_CTX_WORD_SIZE;
 	}
 	ret = cpt_hmac_enqueue(req, req_info, pdev, cpu_num);
 	if (ret != -EINPROGRESS && ret != -EBUSY)
-		goto req_info_free;
+		goto ctx_unmap;
 
 	return ret;
 
+ctx_unmap:
+	cpt_hw_ctx_unmap(pdev, req_info->req.cptr_dma);
 req_info_free:
 	kfree(req_info);
-cptr_free:
-	kfree(ctx->cptr);
 	return ret;
 }
 
 static int cpt_hmac_sha_update(struct ahash_request *req)
 {
 	struct cpt_hmac_ctx *ctx = crypto_tfm_ctx(req->base.tfm);
-	struct cpt_hmac_req_ctx *rctx = ahash_request_ctx(req);
+	struct cpt_hmac_req_ctx *rctx = ahash_request_ctx_dma(req);
 	struct otx2_cpt_req_info *req_info;
 	struct pci_dev *pdev;
 	dma_addr_t dptr_dma;
@@ -324,10 +325,6 @@ static int cpt_hmac_sha_update(struct ahash_request *req)
 	if (ret)
 		return ret;
 
-	if (ctx->cptr == NULL) {
-		dev_err(&pdev->dev, "Unknown HMAC context\n");
-		return -EINVAL;
-	}
 	if (req->nbytes > OTX2_CPT_MAX_REQ_SIZE)
 		return -EINVAL;
 
@@ -336,6 +333,10 @@ static int cpt_hmac_sha_update(struct ahash_request *req)
 		return -ENOMEM;
 
 	rctx->ctx = ctx;
+	ret = cpt_hw_ctx_map(pdev, rctx, req_info);
+	if (ret)
+		goto req_info_free;
+
 	if (req->nbytes) {
 		if (ctx->hmac)
 			create_hmac_ctx_hdr(req_info, ctx, HMAC_UPDATE, &argcnt,
@@ -359,16 +360,18 @@ static int cpt_hmac_sha_update(struct ahash_request *req)
 		if (unlikely(dma_mapping_error(&pdev->dev, dptr_dma))) {
 			dev_err(&pdev->dev, "DMA mapping failed for dptr\n");
 			ret = -EIO;
-			goto req_info_free;
+			goto ctx_unmap;
 		}
 		req_info->req.dptr_dma = dptr_dma;
 	}
 	ret = cpt_hmac_enqueue(req, req_info, pdev, cpu_num);
 	if (ret != -EINPROGRESS && ret != -EBUSY)
-		goto req_info_free;
+		goto ctx_unmap;
 
 	return ret;
 
+ctx_unmap:
+	cpt_hw_ctx_unmap(pdev, req_info->req.cptr_dma);
 req_info_free:
 	kfree(req_info);
 	return ret;
@@ -377,7 +380,7 @@ req_info_free:
 static int cpt_hmac_sha_final(struct ahash_request *req)
 {
 	struct cpt_hmac_ctx *ctx = crypto_tfm_ctx(req->base.tfm);
-	struct cpt_hmac_req_ctx *rctx = ahash_request_ctx(req);
+	struct cpt_hmac_req_ctx *rctx = ahash_request_ctx_dma(req);
 	struct otx2_cpt_req_info *req_info;
 	struct pci_dev *pdev;
 	dma_addr_t dptr_dma;
@@ -392,15 +395,15 @@ static int cpt_hmac_sha_final(struct ahash_request *req)
 	if (ret)
 		return ret;
 
-	if (ctx->cptr == NULL) {
-		dev_err(&pdev->dev, "Unknown HMAC context\n");
-		return -EINVAL;
-	}
 	req_info = kzalloc(sizeof(*req_info), gfp);
 	if (req_info == NULL)
 		return -ENOMEM;
 
 	rctx->ctx = ctx;
+	ret = cpt_hw_ctx_map(pdev, rctx, req_info);
+	if (ret)
+		goto req_info_free;
+
 	if (ctx->hmac)
 		create_hmac_ctx_hdr(req_info, ctx, HMAC_FINISH, &argcnt, OTX2_CPT_DMA_MODE_DIRECT);
 	else
@@ -412,7 +415,7 @@ static int cpt_hmac_sha_final(struct ahash_request *req)
 	if (unlikely(dma_mapping_error(&pdev->dev, dptr_dma))) {
 		dev_err(&pdev->dev, "DMA mapping failed for dptr\n");
 		ret = -EIO;
-		goto req_info_free;
+		goto ctx_unmap;
 	}
 	req_info->req.dptr_dma = dptr_dma;
 
@@ -425,6 +428,8 @@ static int cpt_hmac_sha_final(struct ahash_request *req)
 dptr_unmap:
 	dma_unmap_single(&pdev->dev, dptr_dma, ctx->digest_size,
 			 DMA_BIDIRECTIONAL);
+ctx_unmap:
+	cpt_hw_ctx_unmap(pdev, req_info->req.cptr_dma);
 req_info_free:
 	kfree(req_info);
 	return ret;
@@ -433,7 +438,7 @@ req_info_free:
 static int cpt_hmac_sha_digest(struct ahash_request *req)
 {
 	struct cpt_hmac_ctx *ctx = crypto_tfm_ctx(req->base.tfm);
-	struct cpt_hmac_req_ctx *rctx = ahash_request_ctx(req);
+	struct cpt_hmac_req_ctx *rctx = ahash_request_ctx_dma(req);
 	struct crypto_ahash *tfm = crypto_ahash_reqtfm(req);
 	struct otx2_cpt_req_info *req_info;
 	struct pci_dev *pdev;
@@ -537,9 +542,9 @@ static int cpt_hmac_sha_setkey(struct crypto_ahash *tfm, const u8 *key,
 static int cpt_hmac_sha_export(struct ahash_request *req, void *out)
 {
 	struct cpt_hmac_ctx *ctx = crypto_tfm_ctx(req->base.tfm);
+	struct cpt_hmac_req_ctx *rctx = ahash_request_ctx_dma(req);
 
-	if (ctx->cptr)
-		memcpy(out, ctx->cptr + ctx->hw_ctx_sz, CPT_HMAC_UC_CTX_SIZE);
+	memcpy(out, rctx->hw_ctx + ctx->hw_ctx_sz, CPT_HMAC_UC_CTX_SIZE);
 
 	return 0;
 }
@@ -547,9 +552,12 @@ static int cpt_hmac_sha_export(struct ahash_request *req, void *out)
 static int cpt_hmac_sha_import(struct ahash_request *req, const void *in)
 {
 	struct cpt_hmac_ctx *ctx = crypto_tfm_ctx(req->base.tfm);
+	struct cpt_hmac_req_ctx *rctx = ahash_request_ctx_dma(req);
 
-	if (ctx->cptr)
-		memcpy(ctx->cptr + ctx->hw_ctx_sz, in, CPT_HMAC_UC_CTX_SIZE);
+	if (ctx->hw_ctx_sz)
+		cn10k_cpt_hw_ctx_set((union cn10k_cpt_hw_ctx *)rctx->hw_ctx,
+				     CPT_HMAC_CTX_SIZE >> 7);
+	memcpy(rctx->hw_ctx + ctx->hw_ctx_sz, in, CPT_HMAC_UC_CTX_SIZE);
 
 	return 0;
 }
@@ -568,8 +576,8 @@ static int cpt_hmac_sha_cra_init(struct crypto_tfm *tfm)
 
 	ctx->pdev = pdev;
 	ctx->hmac = true;
-	crypto_ahash_set_reqsize(__crypto_ahash_cast(tfm),
-				 sizeof(struct cpt_hmac_req_ctx));
+	crypto_ahash_set_reqsize_dma(__crypto_ahash_cast(tfm),
+				     sizeof(struct cpt_hmac_req_ctx));
 	return cn10k_cpt_hw_ctx_init(pdev, &ctx->er_ctx);
 }
 
@@ -587,8 +595,8 @@ static int cpt_hash_cra_init(struct crypto_tfm *tfm)
 
 	ctx->pdev = pdev;
 	ctx->hmac = false;
-	crypto_ahash_set_reqsize(__crypto_ahash_cast(tfm),
-				 sizeof(struct cpt_hmac_req_ctx));
+	crypto_ahash_set_reqsize_dma(__crypto_ahash_cast(tfm),
+				     sizeof(struct cpt_hmac_req_ctx));
 	return cn10k_cpt_hw_ctx_init(pdev, &ctx->er_ctx);
 }
 
