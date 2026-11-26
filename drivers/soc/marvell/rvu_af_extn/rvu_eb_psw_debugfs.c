@@ -343,6 +343,7 @@ RVU_PSW_DEBUG_SEQ_FOPS(queue_conf, psw_qconf_read, psw_qconf_write);
 
 void rvu_psw_dbg_init(struct rvu *rvu, struct psw_dbg_ctx *dbg_ctx, int blkaddr)
 {
+#ifdef CONFIG_DEBUG_FS
 	if (!rvu->rvu_dbg.root)
 		return;
 	dbg_ctx->psw = debugfs_create_dir("psw", rvu->rvu_dbg.root);
@@ -355,4 +356,5 @@ void rvu_psw_dbg_init(struct rvu *rvu, struct psw_dbg_ctx *dbg_ctx, int blkaddr)
 	debugfs_create_file("gid_entries", 0600, dbg_ctx->psw, dbg_ctx, &rvu_dbg_gid_entries_fops);
 	debugfs_create_file("fid_entries", 0600, dbg_ctx->psw, dbg_ctx, &rvu_dbg_fid_entries_fops);
 	debugfs_create_file("queue_conf", 0600, dbg_ctx->psw, dbg_ctx, &rvu_dbg_queue_conf_fops);
+#endif
 }
