@@ -219,6 +219,7 @@ struct npc_kpu_profile_adapter;
 struct npc_priv_t *npc_priv_get(void);
 int npc_cn20k_init(struct rvu *rvu);
 int npc_cn20k_deinit(struct rvu *rvu);
+u16 npc_cn20k_mcam_cnt(void);
 void npc_cn20k_subbank_calc_free(struct rvu *rvu, int *x2_free, int *x4_free, int *sb_free);
 
 int npc_cn20k_ref_idx_alloc(struct rvu *rvu, int pcifunc, int key_type,

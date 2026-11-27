@@ -223,9 +223,19 @@ done:
 	return vidx;
 }
 
+u16 npc_cn20k_mcam_cnt(void)
+{
+	return npc_priv->bank_depth * 2;
+}
+
+static u16 npc_vidx_end(void)
+{
+	return npc_cn20k_mcam_cnt() * 2;
+}
+
 static bool npc_is_vidx(u16 vidx)
 {
-	return vidx >= npc_priv->bank_depth * 2;
+	return vidx >= npc_cn20k_mcam_cnt();
 }
 
 static u16 npc_vidx2idx(u16 vidx)
@@ -369,8 +379,8 @@ static int npc_vidx_maps_add_entry(struct rvu *rvu, u16 mcam_idx, int pcifunc,
 	u32 id;
 
 	/* Virtual index start from maximum mcam index + 1 */
-	max = npc_priv->bank_depth * 2 * 2 - 1;
-	min = npc_priv->bank_depth * 2;
+	max = npc_vidx_end() - 1;
+	min = npc_cn20k_mcam_cnt();
 
 	rc = xa_alloc(&npc_priv->xa_vidx2idx_map, &id,
 		      xa_mk_value(mcam_idx),
@@ -1541,9 +1551,9 @@ int npc_mcam_idx_2_key_type(struct rvu *rvu, u16 mcam_idx, u8 *key_type)
 	int bank_off, sb_id;
 
 	/* mcam_idx should be less than (2 * bank depth) */
-	if (mcam_idx >= npc_priv->bank_depth * 2) {
+	if (mcam_idx >= npc_cn20k_mcam_cnt()) {
 		dev_err(rvu->dev, "%s:%d bad params mcam_idx=%u max=%u\n",
-			__func__, __LINE__, mcam_idx, npc_priv->bank_depth * 2);
+			__func__, __LINE__, mcam_idx, npc_cn20k_mcam_cnt());
 		return -EINVAL;
 	}
 
@@ -1613,7 +1623,7 @@ int npc_mcam_idx_2_subbank_idx(struct rvu *rvu, u16 mcam_idx,
 	int bank_off, sb_id;
 
 	/* mcam_idx should be less than (2 * bank depth) */
-	if (mcam_idx >= npc_priv->bank_depth * 2) {
+	if (mcam_idx >= npc_cn20k_mcam_cnt()) {
 		dev_err(rvu->dev, "%s:%d bad params\n",
 			__func__, __LINE__);
 		return -EINVAL;
@@ -3666,7 +3676,7 @@ int npc_cn20k_defrag(struct rvu *rvu)
 
 	/* Filling vidx[] array with all vidx in that subbank */
 	xa_for_each_start(&npc_priv->xa_vidx2idx_map, index, map,
-			  npc_priv->bank_depth * 2) {
+			  npc_cn20k_mcam_cnt()) {
 		midx = xa_to_value(map);
 		rc =  npc_mcam_idx_2_subbank_idx(rvu, midx,
 						 &sb, &sb_off);

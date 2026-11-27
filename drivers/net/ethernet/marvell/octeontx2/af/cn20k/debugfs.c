@@ -298,7 +298,7 @@ static int npc_vidx2idx_map_show(struct seq_file *s, void *unused)
 	void *map;
 
 	npc_priv = s->private;
-	start = npc_priv->bank_depth * 2;
+	start = npc_cn20k_mcam_cnt();
 	xa = &npc_priv->xa_vidx2idx_map;
 
 	seq_puts(s, "\nvidx\tmcam_idx\n");
