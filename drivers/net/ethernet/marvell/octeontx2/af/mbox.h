@@ -2238,7 +2238,8 @@ struct npc_cn20k_mcam_write_entry_req {
 	u8  enable_entry;/* Enable this MCAM entry ? */
 	u8  hw_prio;	 /* hardware priority, valid for cn20k */
 	u8  req_kw_type; /* Type of kw which should be written */
-	u64 reserved;	 /* reserved for future use */
+	u16 age_timeout; /* Seconds, 0 = no aging */
+	u16 reserved[3]; /* reserved for future use */
 };
 
 /* Enable/Disable a given entry */
@@ -2319,7 +2320,8 @@ struct npc_cn20k_mcam_alloc_and_write_entry_req {
 	u8  hw_prio;	 /* hardware priority, valid for cn20k */
 	u8  virt;	 /* Allcate virtual index */
 	u8  req_kw_type; /* Key type to be written */
-	u16 reserved[4]; /* reserved for future use */
+	u16 age_timeout; /* Seconds, 0 = no aging */
+	u16 reserved[3]; /* reserved for future use */
 };
 
 struct npc_get_kex_cfg_rsp {
@@ -2750,7 +2752,10 @@ struct npc_mcam_get_hit_status_req {
 
 struct npc_mcam_get_hit_status_rsp {
 	struct mbox_msghdr hdr;
-	u64 mcam_hit_status[MCAM_ARR_SIZE];
+	/* Bit 0 to 16K - 1 is the physical mcam index and
+	 * bit 16K to 32K - 1 is the virtual index.
+	 */
+	u64 mcam_hit_status[2 * MCAM_ARR_SIZE];
 };
 
 /* TIM mailbox error codes

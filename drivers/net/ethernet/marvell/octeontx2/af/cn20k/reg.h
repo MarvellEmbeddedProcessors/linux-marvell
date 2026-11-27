@@ -117,6 +117,21 @@ static inline u64 pf_to_bitoff(u8 pf)
 #define NPC_AF_KPM_PASS2_CFG	0x10210
 #define NPC_AF_KPMX_PASS2_OFFSET(a)	(0x60040ull | (a) << 12)
 #define NPC_AF_MCAM_SECTIONX_CFG_EXT(a)	(0xf000000ull | (a) << 3)
+#define NPC_AF_MCAM_AGE_TIMER_CFG	0xF002000ull
+#define NPC_AF_MCAM_AGE_TIMER_CFG_ENA	BIT_ULL(32)
+#define NPC_MCAM_AGE_TIMER_CLK_HZ	100000000ULL	/* 100 MHz */
+#define NPC_CN20K_MCAM_AGE_TIMER_SEC	10
+
+#define NPC_AF_MCAM_TILE_EXPIRED_EXT(a)	(0xF001000ull | (a) << 3)
+#define NPC_EXPIRED_NUM_TILES		8
+#define NPC_EXPIRED_SLOTS_PER_TILE	4
+#define NPC_EXPIRED_SLOT_BITS		16
+#define NPC_EXPIRED_SLOT_MASK		GENMASK_ULL(15, 0)
+#define NPC_EXPIRED_SLOT_VALID		BIT_ULL(15)
+#define NPC_EXPIRED_SLOT_INDEX		GENMASK_ULL(14, 1)
+#define NPC_EXPIRED_SLOT_BANK		BIT_ULL(0)
+/* Up to 2K expired entries per tile, 4 reported by each read */
+#define NPC_EXPIRED_MAX_DRAIN_LOOPS	512
 
 #define NIX_AF_LSO_ALT_FLAGS_CFG(a)	(0x4B00 | (a) << 3)
 #define NIX_AF_LSO_ALT_FLAGS_CFG1(a)	(0x4B20 | (a) << 3)
@@ -164,6 +179,8 @@ static inline u64 pf_to_bitoff(u8 pf)
 	offset; })
 
 #define NPC_CFG_EXT_ENA		BIT_ULL(0)
+#define NPC_CFG_EXT_LOCK	BIT_ULL(1)
+#define NPC_CFG_EXT_COUNT_SET	GENMASK_ULL(8, 4)
 #define NPC_CFG_EXT_PRI		GENMASK_ULL(30, 24)
 
 #define NPC_AF_CN20K_MCAMEX_BANKX_ACTIONX_EXT(a, b, c) ({		   \

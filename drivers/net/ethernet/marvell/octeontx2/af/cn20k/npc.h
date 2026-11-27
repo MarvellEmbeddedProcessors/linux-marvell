@@ -243,7 +243,7 @@ int npc_cn20k_dft_rules_idx_get(struct rvu *rvu, u16 pcifunc, u16 *bcast, u16 *m
 
 void npc_cn20k_config_mcam_entry(struct rvu *rvu, int blkaddr, int index, u8 intf,
 				 struct cn20k_mcam_entry *entry, bool enable,
-				 u8 hw_prio, u8 req_kw_type);
+				 u8 hw_prio, u8 req_kw_type, u16 age_timeout);
 void npc_cn20k_enable_mcam_entry(struct rvu *rvu, int blkaddr, int index, bool enable);
 void npc_cn20k_copy_mcam_entry(struct rvu *rvu, int blkaddr, u16 src, u16 dest);
 void npc_cn20k_read_mcam_entry(struct rvu *rvu, int blkaddr, u16 index,
@@ -254,6 +254,8 @@ int npc_mcam_idx_2_key_type(struct rvu *rvu, u16 mcam_idx, u8 *key_type);
 u16 npc_cn20k_vidx2idx(u16 index);
 u16 npc_cn20k_idx2vidx(u16 idx);
 int npc_cn20k_defrag(struct rvu *rvu);
+int npc_cn20k_get_hit_status(struct rvu *rvu,
+			     struct npc_mcam_get_hit_status_rsp *rsp);
 bool npc_is_cgx_or_lbk(struct rvu *rvu, u16 pcifunc);
 const u32 *npc_cn20k_search_order_get(bool *restricted_order, u32 *sz);
 int npc_cn20k_search_order_set(struct rvu *rvu, u64 narr[MAX_NUM_SUB_BANKS],

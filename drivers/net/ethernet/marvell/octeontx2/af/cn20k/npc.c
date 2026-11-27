@@ -945,12 +945,20 @@ static void npc_cn20k_config_kw_x4(struct rvu *rvu, struct npc_mcam *mcam,
 }
 
 static void npc_cn20k_set_mcam_bank_cfg(struct rvu *rvu, int blkaddr, int mcam_idx,
-					int bank, u8 kw_type, u8 hw_prio)
+					int bank, u8 kw_type, u8 hw_prio, u16 age_timeout)
 {
 	struct npc_mcam *mcam = &rvu->hw->mcam;
 	u64 bank_cfg;
+	u8 count;
 
 	bank_cfg = FIELD_PREP(NPC_CFG_EXT_PRI, hw_prio);
+
+	if (!age_timeout) {
+		bank_cfg |= FIELD_PREP(NPC_CFG_EXT_LOCK, 1);
+	} else {
+		count = DIV_ROUND_UP(age_timeout, NPC_CN20K_MCAM_AGE_TIMER_SEC);
+		bank_cfg |= FIELD_PREP(NPC_CFG_EXT_COUNT_SET, count);
+	}
 
 	if (kw_type == NPC_MCAM_KEY_X2) {
 		rvu_write64(rvu, blkaddr,
@@ -971,7 +979,7 @@ static void npc_cn20k_set_mcam_bank_cfg(struct rvu *rvu, int blkaddr, int mcam_i
 
 void npc_cn20k_config_mcam_entry(struct rvu *rvu, int blkaddr, int index, u8 intf,
 				 struct cn20k_mcam_entry *entry, bool enable,
-				 u8 hw_prio, u8 req_kw_type)
+				 u8 hw_prio, u8 req_kw_type, u16 age_timeout)
 {
 	struct npc_mcam *mcam = &rvu->hw->mcam;
 	int mcam_idx = index % mcam->banksize;
@@ -1016,7 +1024,8 @@ void npc_cn20k_config_mcam_entry(struct rvu *rvu, int blkaddr, int index, u8 int
 			    NPC_AF_CN20K_MCAMEX_BANKX_ACTIONX_EXT(mcam_idx, bank, 2),
 			    entry->action2);
 
-		npc_cn20k_set_mcam_bank_cfg(rvu, blkaddr, mcam_idx, bank, kw_type, hw_prio);
+		npc_cn20k_set_mcam_bank_cfg(rvu, blkaddr, mcam_idx, bank, kw_type,
+					    hw_prio, age_timeout);
 	} else {
 		/* Clear mcam entry to avoid writes being suppressed by NPC */
 		npc_cn20k_clear_mcam_entry(rvu, blkaddr, 0, mcam_idx);
@@ -1041,7 +1050,8 @@ void npc_cn20k_config_mcam_entry(struct rvu *rvu, int blkaddr, int index, u8 int
 				    NPC_AF_CN20K_MCAMEX_BANKX_ACTIONX_EXT(mcam_idx, bank, 2),
 				    entry->action2);
 		}
-		npc_cn20k_set_mcam_bank_cfg(rvu, blkaddr, mcam_idx, 0, kw_type, hw_prio);
+		npc_cn20k_set_mcam_bank_cfg(rvu, blkaddr, mcam_idx, 0, kw_type,
+					    hw_prio, age_timeout);
 	}
 
 	/* TODO: */
@@ -1197,6 +1207,115 @@ void npc_cn20k_read_mcam_entry(struct rvu *rvu, int blkaddr, u16 index,
 	}
 }
 
+/* Clear the hit status bit of the entry reported in one expired slot */
+static void npc_cn20k_clear_expired_slot(struct rvu *rvu, u16 slot_val,
+					 u64 *hit_status)
+{
+	struct npc_mcam *mcam = &rvu->hw->mcam;
+	u16 idx, vidx;
+	u8 kw_type;
+
+	if (!FIELD_GET(NPC_EXPIRED_SLOT_VALID, slot_val))
+		return;
+
+	idx = FIELD_GET(NPC_EXPIRED_SLOT_INDEX, slot_val);
+
+	if (idx >= mcam->banksize)
+		return;
+
+	/* An X4 entry is one entry at the bank 0 index, it is
+	 * reported for both of its banks. X2 entries are laid out
+	 * bank after bank.
+	 */
+	if (npc_mcam_idx_2_key_type(rvu, idx, &kw_type))
+		return;
+	if (kw_type != NPC_MCAM_KEY_X4)
+		idx += FIELD_GET(NPC_EXPIRED_SLOT_BANK, slot_val) *
+		       mcam->banksize;
+
+	vidx = npc_cn20k_idx2vidx(idx);
+	if (vidx >= npc_vidx_end())
+		return;
+
+	__clear_bit(vidx, (unsigned long *)hit_status);
+}
+
+/* Process the expired slots reported by one read of a tile register */
+static void npc_cn20k_clear_expired_slots(struct rvu *rvu, u64 val,
+					  u64 *hit_status)
+{
+	u16 slot_val;
+	u8 slot;
+
+	for (slot = 0; slot < NPC_EXPIRED_SLOTS_PER_TILE; slot++) {
+		slot_val = FIELD_GET(NPC_EXPIRED_SLOT_MASK, val);
+		npc_cn20k_clear_expired_slot(rvu, slot_val, hit_status);
+		val >>= NPC_EXPIRED_SLOT_BITS;
+	}
+}
+
+/* Drain the expired entries of a tile */
+static void npc_cn20k_get_tile_expired(struct rvu *rvu, int blkaddr, u8 tile,
+				       u64 *hit_status)
+{
+	int loop;
+	u64 val;
+
+	/* A tile can have up to 2K expired entries and each read
+	 * reports up to 4 of them.
+	 */
+	for (loop = 0; loop < NPC_EXPIRED_MAX_DRAIN_LOOPS; loop++) {
+		/* A write loads the next expired entries into the
+		 * register, a read of 0 means the tile is drained.
+		 */
+		rvu_write64(rvu, blkaddr,
+			    NPC_AF_MCAM_TILE_EXPIRED_EXT(tile), U64_MAX);
+		val = rvu_read64(rvu, blkaddr,
+				 NPC_AF_MCAM_TILE_EXPIRED_EXT(tile));
+		if (!val)
+			break;
+
+		npc_cn20k_clear_expired_slots(rvu, val, hit_status);
+	}
+}
+
+int npc_cn20k_get_hit_status(struct rvu *rvu,
+			     struct npc_mcam_get_hit_status_rsp *rsp)
+{
+	struct npc_mcam *mcam = &rvu->hw->mcam;
+	int blkaddr;
+	u8 tile;
+
+	blkaddr = rvu_get_blkaddr(rvu, BLKTYPE_NPC, 0);
+	if (blkaddr < 0)
+		return NPC_MCAM_INVALID_REQ;
+
+	/* Bits are set for the entries which are not aged */
+	memset(rsp->mcam_hit_status, 0xff, sizeof(rsp->mcam_hit_status));
+
+	mutex_lock(&mcam->lock);
+	for (tile = 0; tile < NPC_EXPIRED_NUM_TILES; tile++)
+		npc_cn20k_get_tile_expired(rvu, blkaddr, tile,
+					   rsp->mcam_hit_status);
+	mutex_unlock(&mcam->lock);
+
+	return 0;
+}
+
+static bool npc_cn20k_age_timeout_valid(struct rvu *rvu, u16 age_timeout)
+{
+	if (DIV_ROUND_UP(age_timeout, NPC_CN20K_MCAM_AGE_TIMER_SEC) <=
+	    FIELD_MAX(NPC_CFG_EXT_COUNT_SET))
+		return true;
+
+	dev_err_ratelimited(rvu->dev,
+			    "Invalid age_timeout %u, max supported is %llu sec\n",
+			    age_timeout,
+			    FIELD_MAX(NPC_CFG_EXT_COUNT_SET) *
+			    NPC_CN20K_MCAM_AGE_TIMER_SEC);
+	return false;
+}
+
 int rvu_mbox_handler_npc_cn20k_mcam_write_entry(struct rvu *rvu,
 						struct npc_cn20k_mcam_write_entry_req *req,
 						struct msg_rsp *rsp)
@@ -1206,6 +1325,9 @@ int rvu_mbox_handler_npc_cn20k_mcam_write_entry(struct rvu *rvu,
 	u16 pcifunc = req->hdr.pcifunc;
 	int blkaddr, rc;
 	u8 nix_intf;
+
+	if (!npc_cn20k_age_timeout_valid(rvu, req->age_timeout))
+		return NPC_MCAM_INVALID_REQ;
 
 	req->entry = npc_cn20k_vidx2idx(req->entry);
 
@@ -1234,7 +1356,7 @@ int rvu_mbox_handler_npc_cn20k_mcam_write_entry(struct rvu *rvu,
 
 	npc_cn20k_config_mcam_entry(rvu, blkaddr, req->entry, nix_intf,
 				    &req->entry_data, req->enable_entry,
-				    req->hw_prio, req->req_kw_type);
+				    req->hw_prio, req->req_kw_type, req->age_timeout);
 
 	rc = 0;
 exit:
@@ -1286,6 +1408,9 @@ int rvu_mbox_handler_npc_cn20k_mcam_alloc_and_write_entry(struct rvu *rvu,
 	if (!is_npc_interface_valid(rvu, req->intf))
 		return NPC_MCAM_INVALID_REQ;
 
+	if (!npc_cn20k_age_timeout_valid(rvu, req->age_timeout))
+		return NPC_MCAM_INVALID_REQ;
+
 	/* Try to allocate a MCAM entry */
 	entry_req.hdr.pcifunc = req->hdr.pcifunc;
 	entry_req.contig = true;
@@ -1312,7 +1437,7 @@ int rvu_mbox_handler_npc_cn20k_mcam_alloc_and_write_entry(struct rvu *rvu,
 
 	npc_cn20k_config_mcam_entry(rvu, blkaddr, entry, nix_intf,
 				    &req->entry_data, req->enable_entry,
-				    req->hw_prio, req->req_kw_type);
+				    req->hw_prio, req->req_kw_type, req->age_timeout);
 
 	mutex_unlock(&mcam->lock);
 
@@ -4311,6 +4436,31 @@ static int npc_setup_mcam_section(struct rvu *rvu, int key_type)
 	return 0;
 }
 
+static int npc_cn20k_setup_mcam_age_timer(struct rvu *rvu)
+{
+	u64 count = NPC_MCAM_AGE_TIMER_CLK_HZ *
+		    NPC_CN20K_MCAM_AGE_TIMER_SEC;
+	int blkaddr;
+
+	/* The COUNT field is 32 bits wide */
+	BUILD_BUG_ON(NPC_MCAM_AGE_TIMER_CLK_HZ *
+		     NPC_CN20K_MCAM_AGE_TIMER_SEC > U32_MAX);
+
+	blkaddr = rvu_get_blkaddr(rvu, BLKTYPE_NPC, 0);
+	if (blkaddr < 0) {
+		dev_err(rvu->dev, "%s: NPC block not implemented\n", __func__);
+		return -ENODEV;
+	}
+
+	/* Program the aging tick to NPC_CN20K_MCAM_AGE_TIMER_SEC
+	 * seconds. The counter runs on the 100 MHz system clock.
+	 */
+	rvu_write64(rvu, blkaddr, NPC_AF_MCAM_AGE_TIMER_CFG,
+		    count | NPC_AF_MCAM_AGE_TIMER_CFG_ENA);
+
+	return 0;
+}
+
 int npc_cn20k_init(struct rvu *rvu)
 {
 	int err;
@@ -4325,6 +4475,13 @@ int npc_cn20k_init(struct rvu *rvu)
 	err = npc_setup_mcam_section(rvu, NPC_MCAM_KEY_X2);
 	if (err) {
 		dev_err(rvu->dev, "%s: mcam section configuration failure\n",
+			__func__);
+		goto fail;
+	}
+
+	err = npc_cn20k_setup_mcam_age_timer(rvu);
+	if (err) {
+		dev_err(rvu->dev, "%s: mcam age timer configuration failure\n",
 			__func__);
 		goto fail;
 	}
