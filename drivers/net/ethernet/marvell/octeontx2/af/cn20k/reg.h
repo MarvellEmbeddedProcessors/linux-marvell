@@ -163,6 +163,9 @@ static inline u64 pf_to_bitoff(u8 pf)
 	offset = (0xa000000ull | (a) << 4 | (b) << 20);		\
 	offset; })
 
+#define NPC_CFG_EXT_ENA		BIT_ULL(0)
+#define NPC_CFG_EXT_PRI		GENMASK_ULL(30, 24)
+
 #define NPC_AF_CN20K_MCAMEX_BANKX_ACTIONX_EXT(a, b, c) ({		   \
 	u64 offset;							   \
 									   \
