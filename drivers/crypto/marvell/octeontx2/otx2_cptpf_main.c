@@ -856,10 +856,45 @@ static int cptpf_sriov_disable(struct pci_dev *pdev)
 	return 0;
 }
 
+static int cptpf_check_vf_lfs(struct otx2_cptpf_dev *cptpf, int num_vfs)
+{
+	struct pci_dev *pdev = cptpf->pdev;
+	u32 total_lfs, max_vfs;
+	u64 cnsts0 = 0;
+	int ret;
+
+	/* With two CPT blocks the VF driver picks the block, not known here */
+	if (cptpf->has_cpt1)
+		return 0;
+
+	mutex_lock(&cptpf->lock);
+	ret = otx2_cpt_read_af_reg(&cptpf->afpf_mbox, pdev, CPT_AF_CONSTANTS0,
+				   &cnsts0, BLKADDR_CPT0);
+	mutex_unlock(&cptpf->lock);
+	total_lfs = cnsts0 & 0x1FF;
+	if (ret || !total_lfs)
+		return 0;	/* cannot tell, AF decides when VFs attach */
+
+	max_vfs = total_lfs / max_t(u32, cptpf->kvf_limits, 1);
+	if (num_vfs > max_vfs) {
+		dev_err(&pdev->dev,
+			"kvf_limits %u allows at most %u VFs with %u CPT LFs, %d requested\n",
+			cptpf->kvf_limits, max_vfs, total_lfs, num_vfs);
+		return -ERANGE;
+	}
+
+	return 0;
+}
+
 static int cptpf_sriov_enable(struct pci_dev *pdev, int num_vfs)
 {
 	struct otx2_cptpf_dev *cptpf = pci_get_drvdata(pdev);
 	int ret;
+
+	/* Fail early if kvf_limits LFs per VF cannot be given to num_vfs VFs */
+	ret = cptpf_check_vf_lfs(cptpf, num_vfs);
+	if (ret)
+		return ret;
 
 	/* Initialize VF<=>PF mailbox */
 	ret = cptpf_vfpf_mbox_init(cptpf, num_vfs);

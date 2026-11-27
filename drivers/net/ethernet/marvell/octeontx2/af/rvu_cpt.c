@@ -907,6 +907,7 @@ static bool validate_and_update_reg_offset(struct rvu *rvu,
 		case CPT_AF_CTL:
 		case CPT_AF_PF_FUNC:
 		case CPT_AF_BLK_RST:
+		case CPT_AF_CONSTANTS0:
 		case CPT_AF_CONSTANTS1:
 		case CPT_AF_CTX_FLUSH_TIMER:
 		case CPT_AF_CTX_PSP_TIMER_CTL:
