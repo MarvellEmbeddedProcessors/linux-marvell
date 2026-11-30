@@ -17,10 +17,8 @@
 /* Maximum number of DPI blocks */
 #define MAX_DPI_BLKS		2
 
-/* DPI_ENGX_BUF 8 KB FIFO for 0,1,2,3 engines, 16KB for 4,5
- * need to check for 6,7!!
- */
-static unsigned long eng_fifo_buf = 0x12001E183C3C1E1E;
+/* DPI_ENGX_BUF 64 KB FIFO for 0,2 engines, 24 KB & 56 KB for 4,5 engines */
+static unsigned long eng_fifo_buf = 0x1200381800401E40;
 
 #define DPI_MAX_ENGINES        8
 
