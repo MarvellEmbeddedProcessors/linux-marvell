@@ -171,6 +171,17 @@ static int marvell_setup(struct pci_dev *pdev, struct dw_pci_controller *c)
 	struct dw_i2c_dev *dev = dev_get_drvdata(&pdev->dev);
 	u64 intr_val;
 
+	/*
+	 * CN20K delivers this interrupt as MSI, so it is edge triggered,
+	 * while the DesignWare IRQ output is level triggered. A status bit
+	 * that becomes set while the line is already high does not produce
+	 * another edge: the ISR returns with RX_FULL|STOP_DET still pending
+	 * and the transfer times out with the bytes left in the RX FIFO.
+	 * Same failure as on AMD (2d244c81481f). Dropping and restoring
+	 * IC_INTR_MASK on the way out of the ISR forces a new edge.
+	 */
+	dev->flags |= ACCESS_INTR_MASK;
+
 	/* Enable interrupt for Marvell CN20K I2C controllers */
 	intr_val = readq(dev->base + CN20K_IC_INTR_ENA_W1S);
 	writeq(intr_val | 0x1, dev->base + CN20K_IC_INTR_ENA_W1S);
