@@ -22,8 +22,7 @@ static unsigned long eng_fifo_buf = 0x1200381800401E40;
 
 #define DPI_MAX_ENGINES        8
 
-#define DPI_ENG_BUF_BLKS(x)			((x) & 0x1fULL)
-#define DPI_ENG_BUF_GET_BLKS(x)			((x) & 0x1fULL)
+#define DPI_ENG_BUF_BLKS(x)			((x) & 0x7fULL)
 #define DPI_DMA_CONTROL_DMA_ENB(x)              (((x) & 0xffULL) << 48)
 #define DPI_CTL_EN                              (0x1ULL)
 
