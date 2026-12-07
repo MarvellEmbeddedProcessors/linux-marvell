@@ -113,8 +113,10 @@ static void rvu_mcs_update_id(struct rvu *rvu, u16 pcifunc, u8 *mcs_id)
 	/* MSB of mcs_id set: the sender selected the MCS block explicitly,
 	 * do not override it.
 	 */
-	if (*mcs_id & BIT(7))
+	if (*mcs_id & BIT(7)) {
+		*mcs_id = *mcs_id & ~BIT(7);
 		return;
+	}
 
 	id = rvu_mcs_get_pf_mcs_id(rvu, pcifunc);
 	if (id >= 0)
